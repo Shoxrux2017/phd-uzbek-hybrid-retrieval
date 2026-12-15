@@ -86,17 +86,24 @@ def token_script(tok):
 
 
 def doc_script(text):
-    """lat — латиница; uzcyr — узбекская кириллица; other — прочее (например, русский текст)."""
-    head = text[:3000]
+    """Письменность документа и причина, если он не берётся.
+
+    lat — латиница; uzcyr — узбекская кириллица; other — прочее. Причины для other:
+    few_letters (почти нет букв), mixed (латиница и кириллица вперемешку),
+    cyr_no_uz_letters (кириллица без букв ў, қ, ғ, ҳ: скорее всего, не узбекский текст).
+    """
+    head = text[:6000]
     lat = sum("a" <= ch.lower() <= "z" for ch in head)
     cyr = sum("\u0400" <= ch <= "\u04FF" for ch in head)
     if lat + cyr < 50:
-        return "other"
+        return "other", "few_letters"
     if cyr / (lat + cyr) > 0.6:
-        return "uzcyr" if any(ch in UZ_CYR_LETTERS for ch in head) else "other"
+        if any(ch in UZ_CYR_LETTERS for ch in text[:20000]):
+            return "uzcyr", ""
+        return "other", "cyr_no_uz_letters"
     if lat / (lat + cyr) > 0.8:
-        return "lat"
-    return "other"
+        return "lat", ""
+    return "other", "mixed"
 
 
 # ---------- чтение источников ----------
@@ -486,12 +493,24 @@ def main():
                 sp["docs"] += 1
                 sp["chars"] += len(text)
                 u = rng.random() or 1e-12
-                sc = doc_script(text)
+                sc, why = doc_script(text)
                 sp["script"][sc] += 1
+                if why:   # почему документ не взят и несколько примеров (только названия, без текста)
+                    sp.setdefault("other_reasons", {})
+                    sp["other_reasons"][why] = sp["other_reasons"].get(why, 0) + 1
+                    ex = sp.setdefault("other_examples", {}).setdefault(why, [])
+                    if len(ex) < 12:
+                        ex.append(f"{ref} ({len(text)} зн.)")
+                if name == "news":   # письменность по папкам архива
+                    parts = ref.split(":", 1)[1].split("/")
+                    folder = parts[1] if len(parts) > 2 else parts[0]
+                    fs = sp.setdefault("folders", {}).setdefault(folder, {"lat": 0, "uzcyr": 0, "other": 0})
+                    fs[sc] += 1
                 if sc == "lat":
                     res[f"{name}_lat"].offer(u, len(text), ref, clip(text, rng))
                 elif sc == "uzcyr":
                     res["cyr"].offer(u, len(text), ref, clip(text, rng))
+                    sp["cyr_chars"] = sp.get("cyr_chars", 0) + len(text)
                 if sp["docs"] % 20000 == 0:
                     print(f"[{name}] документов: {sp['docs']}, прошло {time.time() - ts:.0f} с", flush=True)
         except Exception as e:
