@@ -4,3 +4,7 @@ ud_data/
 local/
 __pycache__/
 local_test/
+# Справочники частот получены из UD (CC BY-SA 4.0); собираются скриптом build_priors.py
+data/lemma_counts.tsv
+data/form_lemma.tsv
+results_dry/
