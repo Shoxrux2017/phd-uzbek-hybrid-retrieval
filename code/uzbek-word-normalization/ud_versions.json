@@ -1,0 +1,92 @@
+{
+ "branch": "master",
+ "repos": {
+  "UD_Uzbek-UT": {
+   "url": "https://github.com/UniversalDependencies/UD_Uzbek-UT",
+   "commit": "298d2854bedf843f558d1e6f2f43692921b345d3",
+   "conllu": [
+    "uz_ut-ud-test.conllu"
+   ]
+  },
+  "UD_Uzbek-UzUDT": {
+   "url": "https://github.com/UniversalDependencies/UD_Uzbek-UzUDT",
+   "commit": "5fd96b5e89d79c64f46658f62300a46481428c17",
+   "conllu": [
+    "uz_uzudt-ud-test.conllu",
+    "uz_uzudt-ud-train.conllu"
+   ]
+  }
+ },
+ "uzudt_open": {
+  "rule": "45 случайных предложений из train, зерно 20261215; номера с нуля",
+  "train_sentences": 483,
+  "test_sentences": 201,
+  "train_sentence_indices": [
+   23,
+   30,
+   32,
+   33,
+   47,
+   55,
+   61,
+   68,
+   76,
+   98,
+   118,
+   127,
+   130,
+   132,
+   137,
+   144,
+   145,
+   168,
+   182,
+   210,
+   229,
+   246,
+   248,
+   262,
+   268,
+   269,
+   270,
+   272,
+   274,
+   281,
+   282,
+   289,
+   293,
+   298,
+   325,
+   335,
+   356,
+   365,
+   384,
+   387,
+   392,
+   406,
+   412,
+   431,
+   472
+  ]
+ },
+ "files": {
+  "ut_all.conllu": {
+   "sha256": "0a11276eed9f2d9332e211a7f2b7cde1b6532be44acf547679f914814d758808",
+   "sentences": 500,
+   "tokens": 5930,
+   "words": 4981
+  },
+  "uzudt_open_dev.conllu": {
+   "sha256": "b60aa04b9bb535922707a81043cff0b0dca7d97291673aff88bb1b6234e871ad",
+   "sentences": 45,
+   "tokens": 449,
+   "words": 351
+  },
+  "uzudt_closed.conllu": {
+   "sha256": "99161c42806bd4f213e35da1cd7380d308fc17c659e760376a5ba5faab821666",
+   "sentences": 639,
+   "tokens": 7133,
+   "words": 5647
+  }
+ }
+}
