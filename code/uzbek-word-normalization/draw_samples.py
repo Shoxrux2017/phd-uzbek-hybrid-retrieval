@@ -17,6 +17,8 @@
 Так каждое слово в текстах имеет примерно равный шанс попасть в выборку. Каждое слово берётся
 один раз. Слова, которые есть в материалах разработки (data/dev_vocab_hashes.txt), не берутся.
 Сначала набирается выборка для разработки, затем набор Б; они не пересекаются.
+Текстов на узбекской кириллице в этих источниках очень мало (15 документов на 15.12.2026), поэтому
+для кириллицы из одного документа берётся несколько слов (не больше CYR_MAX_PER_DOC).
 Зерно случайных чисел задано в SEED, поэтому повторный запуск даёт те же слова.
 
 Запуск:
@@ -68,6 +70,8 @@ WORD_RE = re.compile(rf"{PART}(?:-{PART})*")
 LAT_RE = re.compile(rf"^[A-Za-z\u00C0-\u024F{AP}\-]+$")
 CYR_RE = re.compile(rf"^[\u0400-\u04FF{AP}\-]+$")
 UZ_CYR_LETTERS = set("ўқғҳЎҚҒҲ")
+NOT_UZ_CYR_LETTERS = set("әңөұүһіӣӯҷӘҢӨҰҮҺІӢӮҶ")   # казахские, киргизские, таджикские буквы
+CYR_MAX_PER_DOC = 30   # документов на кириллице мало, поэтому из одного берётся несколько слов
 ROMAN_RE = re.compile(r"^[IVXLCDM]+$")
 SENT_SPLIT = re.compile(r"(?<=[.!?…])\s+|\n+")
 MARKUP_RE = re.compile(r"[{}\[\]|<>=_\\]|https?:|www\.")
@@ -341,8 +345,8 @@ def eligible_tokens(text, want):
         toks = list(WORD_RE.finditer(sent))
         if not (4 <= len(toks) <= 60):
             continue
-        if want == "cyr" and not any(ch in UZ_CYR_LETTERS for ch in sent):
-            continue   # кириллическое предложение без ў, қ, ғ, ҳ может быть русским
+        if want == "cyr" and (not any(ch in UZ_CYR_LETTERS for ch in sent) or any(ch in NOT_UZ_CYR_LETTERS for ch in sent)):
+            continue   # без ў, қ, ғ, ҳ предложение может быть русским; с ә, ұ, ң и т. п. оно казахское или таджикское
         for m in toks:
             w = m.group()
             if sum(ch.isalpha() for ch in w) < 2 or ROMAN_RE.match(w):
@@ -353,39 +357,83 @@ def eligible_tokens(text, want):
 
 
 def draw(res_by_group, exclude_hashes, prof):
-    """Идёт по документам каждой группы в случайном порядке и берёт по одному слову."""
+    """Идёт по документам каждой группы в случайном порядке и берёт слова.
+
+    Латиница: одно слово из документа. Кириллица: документов мало, поэтому документы обходятся
+    по кругу и из каждого берётся по одному новому слову за круг, не больше CYR_MAX_PER_DOC.
+    """
     taken = set()
     samples = {"dev": [], "B": []}
+
+    def accept(group, want, target, ref, sent, a, b, got, stat):
+        word = sent[a:b]
+        h = word_hash(word)
+        if h in exclude_hashes:
+            stat["skipped_known_word"] += 1
+            return False
+        if h in taken:
+            stat["skipped_repeat"] += 1
+            return False
+        taken.add(h)
+        got[target] += 1
+        samples[target].append({"group": group, "source": ref.split(":", 1)[0], "script": want, "word": word,
+                                "sentence": sent[:a] + "⟦" + word + "⟧" + sent[b:], "doc": ref})
+        return True
+
     for group in ("legal_lat", "wiki_lat", "news_lat", "cyr"):
         want = "cyr" if group == "cyr" else "lat"
         need = [("dev", QUOTA_DEV[group]), ("B", QUOTA_B[group])]
         got = {"dev": 0, "B": 0}
         stat = {"docs_tried": 0, "skipped_known_word": 0, "skipped_repeat": 0, "docs_without_words": 0}
-        for key, _, ref, text in res_by_group[group].ordered():
-            target = next((name for name, q in need if got[name] < q), None)
-            if target is None:
-                break
-            stat["docs_tried"] += 1
-            if ref.startswith("wiki:"):
-                text = clean_wiki(text)
-            cands = eligible_tokens(text, want)
-            if not cands:
-                stat["docs_without_words"] += 1
-                continue
-            rng = random.Random(int_seed(SEED, "token", ref))
-            sent, a, b = cands[int(rng.random() * len(cands))]
-            word = sent[a:b]
-            h = word_hash(word)
-            if h in exclude_hashes:
-                stat["skipped_known_word"] += 1
-                continue
-            if h in taken:
-                stat["skipped_repeat"] += 1
-                continue
-            taken.add(h)
-            got[target] += 1
-            samples[target].append({"group": group, "source": ref.split(":", 1)[0], "script": want, "word": word,
-                                    "sentence": sent[:a] + "⟦" + word + "⟧" + sent[b:], "doc": ref})
+
+        def target_now():
+            return next((name for name, q in need if got[name] < q), None)
+
+        if group != "cyr":
+            for key, _, ref, text in res_by_group[group].ordered():
+                target = target_now()
+                if target is None:
+                    break
+                stat["docs_tried"] += 1
+                if ref.startswith("wiki:"):
+                    text = clean_wiki(text)
+                cands = eligible_tokens(text, want)
+                if not cands:
+                    stat["docs_without_words"] += 1
+                    continue
+                rng = random.Random(int_seed(SEED, "token", ref))
+                sent, a, b = cands[int(rng.random() * len(cands))]
+                accept(group, want, target, ref, sent, a, b, got, stat)
+        else:
+            docs = []
+            for key, _, ref, text in res_by_group[group].ordered():
+                stat["docs_tried"] += 1
+                if ref.startswith("wiki:"):
+                    text = clean_wiki(text)
+                cands = eligible_tokens(text, want)
+                if not cands:
+                    stat["docs_without_words"] += 1
+                    continue
+                rng = random.Random(int_seed(SEED, "token", ref))
+                first = int(rng.random() * len(cands))
+                keys = [rng.random() for _ in cands]
+                order = [first] + [i for i in sorted(range(len(cands)), key=keys.__getitem__) if i != first]
+                docs.append({"ref": ref, "cands": cands, "order": order, "pos": 0, "n": 0})
+            progress = True
+            while progress and target_now() is not None:
+                progress = False
+                for d in docs:
+                    target = target_now()
+                    if target is None:
+                        break
+                    while d["pos"] < len(d["order"]) and d["n"] < CYR_MAX_PER_DOC:
+                        sent, a, b = d["cands"][d["order"][d["pos"]]]
+                        d["pos"] += 1
+                        if accept(group, want, target, d["ref"], sent, a, b, got, stat):
+                            d["n"] += 1
+                            progress = True
+                            break
+            stat["words_per_doc"] = {d["ref"]: d["n"] for d in docs}
         stat.update({"dev": got["dev"], "B": got["B"], "dev_quota": QUOTA_DEV[group], "B_quota": QUOTA_B[group]})
         prof["draw"][group] = stat
     return samples
@@ -529,13 +577,20 @@ def main():
         r["id"] = f"B{i:03d}"
     write_csv(os.path.join(out, "dev_sample.csv"), samples["dev"], ["id", "group", "source", "script", "word", "sentence", "doc"])
     write_csv(os.path.join(out, "setB_key.csv"), samples["B"], ["id", "group", "source", "script", "word", "sentence", "doc"])
+    sheet_path = os.path.join(out, "setB_sheet.xlsx")
+    if os.path.exists(sheet_path):   # прежний лист не теряем: в нём могут быть ответы
+        backup = os.path.join(out, "setB_sheet.before-" + time.strftime("%Y%m%d-%H%M%S") + ".xlsx")
+        os.replace(sheet_path, backup)
+        prof["previous_sheet_saved_as"] = os.path.basename(backup)
+        print("Прежний лист сохранён как", backup)
     try:
-        sheet, warn = write_sheet(os.path.join(out, "setB_sheet.xlsx"), samples["B"])
+        sheet, warn = write_sheet(sheet_path, samples["B"])
     except Exception as e:   # сведения об источниках должны сохраниться даже при ошибке записи листа
         sheet, warn = "НЕ ЗАПИСАН", f"лист не записан: {type(e).__name__}: {e}"
     if warn:
         prof["sheet_warning"] = warn
     prof["setB_words_sha256"] = hashlib.sha256("\n".join(r["id"] + "\t" + r["word"] for r in samples["B"]).encode("utf-8")).hexdigest()
+    prof["setB_latin_words_sha256"] = hashlib.sha256("\n".join(r["id"] + "\t" + r["word"] for r in samples["B"] if r["group"] != "cyr").encode("utf-8")).hexdigest()
     prof["counts"] = {"dev": len(samples["dev"]), "B": len(samples["B"])}
     prof["seconds_total"] = round(time.time() - t0, 1)
     with open(os.path.join(out, "sources_profile.json"), "w", encoding="utf-8") as f:
