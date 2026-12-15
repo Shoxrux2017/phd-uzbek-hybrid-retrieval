@@ -46,7 +46,7 @@ Research gap и предполагаемая научная новизна **н�
 
 По состоянию на **2026-12-15** (диссертация):
 
-- глава I — версия **v1.7**, см. [chapters/chapter-1/STATUS.md](chapters/chapter-1/STATUS.md);
+- глава I — версия **v1.8**, см. [chapters/chapter-1/STATUS.md](chapters/chapter-1/STATUS.md);
 - цель, шесть задач и вопрос RQ4 (ИВ4) — [decisions/DECISIONS.md](decisions/DECISIONS.md), D-028 и D-026;
 - презентация и доклад для семинара — черновик, правила в D-027;
 - current gap — **v0.8 refined, provisional**, без изменений.
