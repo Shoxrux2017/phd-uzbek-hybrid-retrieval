@@ -1,15 +1,28 @@
 # Current PhD State
 
-**Last updated:** 2026-11-03 (systematic-review status only; research sections unchanged since 2026-09-28)
+**Last updated:** 2026-12-15 (dissertation: Chapter I, aim/tasks, RQ4, presentation; systematic-review sections as of 2026-11-03)
 **Status:** working research state; not final dissertation state.
 
 ## Topic
 
 > **Гибридный подход к поиску информации на узбекском языке на основе интеграции лексических и семантических методов**
 
-## Chapter I
+## Dissertation update — 2026-12-15
 
-Рабочее название:
+- **Глава I:** версия v1.6, новое название и структура 1.1–1.4; см. [STATUS](chapters/chapter-1/STATUS.md).
+- **Цель и задачи:** схема «анализ → модели → алгоритмы → программа и эксперимент», пять задач ([D-025](decisions/DECISIONS.md)). Задача 1 решена главой I; модели и алгоритмы задач 2–4 пока план.
+- **Вопросы:** RQ1–RQ3 без изменений, добавлен RQ4 ([D-026](decisions/DECISIONS.md), [OPEN_QUESTIONS](research/OPEN_QUESTIONS.md)).
+- **Презентация и доклад** для семинара готовы в черновике: 16 слайдов ([D-027](decisions/DECISIONS.md)).
+- **Где тексты:** `artifacts/dissertation/` (закрытый репозиторий `phd-uzbek-hybrid-retrieval-data`); живая версия — на сайте для научного руководителя (закрытый репозиторий `dissertation-review`).
+- **Дальше по диссертации:** модели задачи 2 (показатели взаимодополняемости уже заданы в §1.4), затем алгоритмы задачи 3; до алгоритма задачи 4 — пилот с верхним пределом.
+
+Research gap **v0.8 refined** не менялся.
+
+## Chapter I — v0.9 (2026-08-31, history)
+
+Название и структура ниже заменены в версии v1.x; текущие — в разделе выше.
+
+Прежнее рабочее название:
 
 > **АНАЛИЗ МЕТОДОВ И МОДЕЛЕЙ ЛЕКСИЧЕСКОГО, СЕМАНТИЧЕСКОГО И ГИБРИДНОГО ИНФОРМАЦИОННОГО ПОИСКА**
 

@@ -1,15 +1,51 @@
 # Chapter I Status
 
-**Working version:** v0.9  
-**Date:** 2026-08-31
+**Working version:** v1.6  
+**Date:** 2026-12-15  
+**Full text:** `artifacts/dissertation/chapter-1/CHAPTER_1_v1.6_2026-12-15.md` (закрытый репозиторий `phd-uzbek-hybrid-retrieval-data`)
 
 ## Title
 
-> **АНАЛИЗ МЕТОДОВ И МОДЕЛЕЙ ЛЕКСИЧЕСКОГО, СЕМАНТИЧЕСКОГО И ГИБРИДНОГО ИНФОРМАЦИОННОГО ПОИСКА**
+> **АНАЛИЗ СОСТОЯНИЯ ИССЛЕДОВАНИЙ ЛЕКСИЧЕСКОГО, СЕМАНТИЧЕСКОГО И ГИБРИДНОГО ПОИСКА ДЛЯ МОРФОЛОГИЧЕСКИ БОГАТЫХ ЯЗЫКОВ И ПОСТАНОВКА ЗАДАЧИ ИССЛЕДОВАНИЯ**
 
 ## Sections
 
-### 1.1
+- 1.1. Модели информационного поиска: лексическое, семантическое и гибридное сопоставление.
+- 1.2. Морфология как фактор информационного поиска и особенности узбекского языка.
+- 1.3. Систематический обзор исследований влияния морфологии на лексический, семантический и гибридный поиск.
+- 1.4. Взаимодополняемость лексического и семантического поиска и постановка задачи исследования.
+- Выводы по первой главе.
+- Список использованных источников к первой главе.
+
+## What changed
+
+| Версия | Дата | Что изменено |
+|---|---|---|
+| v1.6 | 2026-12-15 | §1.4: новые цель и задачи (модели и алгоритмы, D-025), добавлен ИВ4 (D-026). Остальной текст прежний. |
+| v1.5 | 2026-12-14 | Глава переработана после систематического обзора. |
+| v0.9 | 2026-08-31 | Первая собранная версия, другое название и структура; запись сохранена ниже. |
+
+## Open
+
+- Числа §1.3 и выводов предварительные: они взяты из рукописи обзора v0.6 и обновятся после ручной проверки данных.
+- Объект и предмет исследования есть на слайде 4 презентации, в тексте главы их нет; они войдут во введение диссертации.
+- Пометку о рабочей версии в начале главы удалить перед сдачей.
+- Правки руководителя принимаются на сайте (репозиторий `dissertation-review`); после них сделать новый снимок главы.
+
+---
+
+## History: v0.9
+
+**Working version:** v0.9  
+**Date:** 2026-08-31
+
+### Title
+
+> **АНАЛИЗ МЕТОДОВ И МОДЕЛЕЙ ЛЕКСИЧЕСКОГО, СЕМАНТИЧЕСКОГО И ГИБРИДНОГО ИНФОРМАЦИОННОГО ПОИСКА**
+
+### Sections
+
+#### 1.1
 Теоретические основы и модели лексического информационного поиска.
 
 Status: working final text created.
@@ -22,7 +58,7 @@ Core conclusions:
 - Uzbek morphology/script variation affect lexical representation;
 - morphology normalization reduces form mismatch but not semantic mismatch.
 
-### 1.2
+#### 1.2
 Современные методы и модели семантического поиска текстовой информации.
 
 Status: working final text created and updated with 2026 Uzbek retrieval evidence.
@@ -36,7 +72,7 @@ Core conclusions:
 - Uzbek semantic retrieval has direct IR evaluation in some 2026 specialized tasks;
 - pure semantic retrieval cannot be assumed optimal without comparison.
 
-### 1.3
+#### 1.3
 Методы интеграции лексических и семантических моделей в гибридном поиске текстов на узбекском языке.
 
 Status: working final text created.
@@ -48,7 +84,7 @@ Core conclusions:
 - Uzbek hybrid/RAG exists;
 - gap must concern missing understanding of complementarity, not absence of hybrid search.
 
-## Current volume
+### Current volume
 
 Word layout used:
 
@@ -65,7 +101,7 @@ Approximate pages:
 - conclusions: 3
 - total without bibliography: ~35.
 
-## Decision
+### Decision
 
 Do **not** perform page-count compression yet.
 
@@ -73,7 +109,7 @@ Reason:
 
 Before shortening, deeply re-check the closest scientific works. The gap and chapter content may change.
 
-## Next chapter-I maintenance after deep dives
+### Next chapter-I maintenance after deep dives
 
 - update claims that are narrowed/contradicted;
 - reduce repeated explanation;
