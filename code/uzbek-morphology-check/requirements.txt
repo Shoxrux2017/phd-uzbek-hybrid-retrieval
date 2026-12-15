@@ -1,0 +1,5 @@
+UzMorphAnalyser==0.0.22
+UzbekLemmatizer==2.5
+UzbekStemmer==0.2.6
+UzbekLemma==1.2
+UzTransliterator==2.0.2
