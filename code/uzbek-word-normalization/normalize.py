@@ -39,8 +39,9 @@ _CYR_VOWELS = set("аеёиоуэюяўы")
 _NEW_LATIN = {"ö": "o'", "õ": "o'", "ó": "o'", "ğ": "g'", "ǵ": "g'", "ş": "sh", "ç": "ch", "ñ": "ng"}
 
 
-def to_latin(word):
-    """Слово строчными буквами в действующей латинице; все апострофы записаны знаком '."""
+def to_latin(word, new_latin=True):
+    """Слово строчными буквами в действующей латинице; все апострофы записаны знаком '.
+    new_latin=False: буквы ö, ğ, ş, ç остаются как есть (иностранное имя, а не слово в новом алфавите)."""
     w = unicodedata.normalize("NFC", word).strip().strip("_").casefold()
     w = _AP_RE.sub("'", w)
     out, prev = [], ""
@@ -55,7 +56,7 @@ def to_latin(word):
             out.append("'h")                       # асҳоб → as'hob: иначе читалось бы «sh»
         elif ch in _CYR:
             out.append(_CYR[ch])
-        elif ch in _NEW_LATIN:
+        elif new_latin and ch in _NEW_LATIN:
             out.append(_NEW_LATIN[ch])
         else:
             out.append(ch)
@@ -197,6 +198,8 @@ def _strip_core(w, cost, sufs, depth):
     for c in CASES:
         if w.endswith(c) and len(w) > len(c) + 1 and _case_ok(w[:-len(c)], c):
             stage1.append((w[:-len(c)], cost + COST["case"], sufs + (c,)))
+    if w.endswith("icha") and len(w) > 6 and not sufs and not is_nominal(w[:-3]):
+        stage1.append((w[:-3], cost + COST["case"] + 0.5, sufs + ("cha",)))      # qilinishicha → qilinishi → qil; yangicha не трогаем
     # принадлежность
     stage2 = list(stage1)
     for r, k, s in stage1:
@@ -298,6 +301,7 @@ def _verb_endings():
         for p in _PERS1:
             add(g + p, env, 0.8 if p == "" else 1.2)
         add(g + "lik", env, 1.0)
+        add(g + "lig", env, 1.0)                           # bo'lganligi
         add(g + "cha", env, 1.5)
     for p in ("man", "san", "di", "miz", "siz", "dilar"):
         add("a" + p, "C", 1.0); add("y" + p, "V", 1.0)
@@ -316,7 +320,7 @@ def _verb_endings():
         ("gach", "*", 1.0), ("kach", "k", 1.0), ("qach", "q", 1.0),
         ("guncha", "*", 1.0), ("kuncha", "k", 1.0), ("quncha", "q", 1.0),
         ("gani", "*", 1.5), ("kani", "k", 1.5), ("qani", "q", 1.5),
-        ("gudek", "*", 1.2), ("masdan", "*", 1.0), ("may", "*", 1.2), ("maslik", "*", 1.0),
+        ("gudek", "*", 1.2), ("masdan", "*", 1.0), ("may", "*", 1.2), ("maslik", "*", 1.0), ("maslig", "*", 1.0),
         ("ing", "C", 1.8), ("ingiz", "C", 1.5), ("inglar", "C", 1.3), ("ng", "V", 2.5), ("ngiz", "V", 2.0), ("nglar", "V", 1.5),
         ("sin", "*", 1.3), ("sinlar", "*", 1.2), ("ay", "C", 2.0), ("ayin", "C", 1.5), ("aylik", "C", 1.2),
         ("y", "V", 3.0), ("yin", "V", 1.8), ("ylik", "V", 1.5), ("gin", "*", 1.8), ("kin", "k", 1.8), ("qin", "q", 1.8),
@@ -332,7 +336,7 @@ def _verb_endings():
 VERB_ENDINGS = _verb_endings()
 # После этих окончаний возможны именные аффиксы (причастия, имена действия)
 NOMINALIZING = frozenset(("gan", "kan", "qan", "ayotgan", "yotgan", "adigan", "ydigan", "ish", "sh", "moq", "ar", "r", "mas",
-                          "maslik", "ganlik", "kanlik", "qanlik", "uv", "uvchi", "ovchi"))
+                          "maslik", "ganlik", "kanlik", "qanlik", "maslig", "ganlig", "kanlig", "qanlig", "uv", "uvchi", "ovchi"))
 CAUSATIVE = ("tir", "dir", "giz", "g'iz", "kiz", "qiz", "kaz", "qaz", "g'az", "sat", "ir", "ar", "iz", "t")
 # Глаголы, у которых -il, -in, -ish, -l, -n, -sh не залог, а часть слова
 KEEP_VOICE = frozenset()
@@ -439,8 +443,8 @@ def _strip_voice(st):
     for suf, env in (("il", "C"), ("in", "C"), ("ish", "C"), ("l", "V"), ("n", "V"), ("sh", "V")):
         if st.endswith(suf) and len(st) > len(suf) + 1:
             base = st[:-len(suf)]
-            if _verb_env_ok(base, env) and is_verb(base):
-                return base
+            if _verb_env_ok(base, env) and (is_verb(base) or _causative_base(base)):
+                return base                                 # chiqaril → chiqar (самого chiqar в словаре глаголов нет)
     return None
 
 
@@ -564,6 +568,17 @@ def normalize(word):
         alts = [l for l, _, _, _ in found if l != lemma][:3]
         res.update(lemma=display(lemma), stem=display(stem), known=True, analysis=pos, alternatives=[display(a) for a in alts])
         return res
+    if any(ch in _NEW_LATIN for ch in stripped.casefold()):
+        key = to_latin(word, new_latin=False)                # Stöckel, Elâzığ: слова в словаре нет, буквы не меняем
+        res["latin"] = display(key)
+    if "-" in key:                                           # парное слово: mehr-muhabbatini → mehr-muhabbat
+        head, tail = key.rsplit("-", 1)
+        t_top, _ = best_lemma(tail, False) if len(tail) >= 3 else (None, None)
+        if head and t_top and t_top[3] not in ("V", "PRON") and t_top[0] != tail:
+            lemma = head + "-" + t_top[0]
+            res.update(lemma=display(lemma), stem=display(head + "-" + t_top[1]), known=is_nominal(head), analysis="N-N",
+                       alternatives=[display(key)])
+            return res
     m = SAFE_UNKNOWN.match(key) or SAFE_PLURAL.match(key)   # осторожный вариант для неизвестного слова
     lemma = m.group(1) if m else key
     if m and m.re is SAFE_UNKNOWN and m.group(2) is None and m.group(3) is None and m.group(4) in ("da", "ga", "ni") and len(m.group(1)) < 5:
