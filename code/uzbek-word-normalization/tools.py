@@ -6,7 +6,9 @@
 """
 import contextlib
 import io
+import os
 import re
+import sys
 
 from udlib import APOSTROPHES, norm_key
 
@@ -56,6 +58,39 @@ def uzmorph_stem(w):
 
 def uzbeklemma(w):
     return _safe(_UZL.lemmatize, w)
+
+
+# ---- GibridStemUz (И. И. Бакаев, v1.1.0, MIT): скачивается fetch_gibridstemuz.py в ext/gibridstemuz/ ----
+GSU_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ext", "gibridstemuz")
+_gsu = None
+
+
+def _gsu_load():
+    """Загрузка как в README: gsu.load() — словарь D, веса, обученные на UzUDT-train, и статистика PAV из pav/."""
+    global _gsu
+    if _gsu is None:
+        if not os.path.isdir(os.path.join(GSU_DIR, "gsu")):
+            raise RuntimeError("Нет ext/gibridstemuz: запустите python fetch_gibridstemuz.py")
+        if GSU_DIR not in sys.path:
+            sys.path.append(GSU_DIR)                       # в конец: модули этой папки ничего не заслоняют
+        import gsu
+        _gsu = gsu.load()
+    return _gsu
+
+
+def gibridstemuz(w):
+    """Лемма по правилам UD (ud_lemma) для одного слова без предложения (EVAL_PROTOCOL.md, раздел 3)."""
+    g = _gsu_load()
+    return _safe(lambda x: g.analyse_tokens([x])[0]["ud_lemma"], w)
+
+
+def gibridstemuz_sentence(words):
+    """Дополнительно: леммы слов предложения с учётом соседних слов (так программа задумана автором)."""
+    g = _gsu_load()
+    try:
+        return [t["ud_lemma"] for t in g.analyse_tokens(list(words))]
+    except Exception as e:
+        return ["ОШИБКА:" + type(e).__name__] * len(words)
 
 
 def trunc5(w):

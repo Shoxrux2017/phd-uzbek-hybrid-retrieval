@@ -8,3 +8,4 @@ local_test/
 data/lemma_counts.tsv
 data/form_lemma.tsv
 results_dry/
+ext/
