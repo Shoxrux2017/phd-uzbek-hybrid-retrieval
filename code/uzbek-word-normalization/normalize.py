@@ -135,9 +135,9 @@ def bonus(lemma, cls):
 
 WHOLE_COST = 0.9      # цена «слово целиком есть в словаре» для слова со строчной буквы
 WHOLE_COST_CAP = 0.3  # то же для слова с заглавной буквы (скорее всего, имя)
-# Правило для понудительного залога: "strip" — снимать, если без аффикса остаётся глагол (как в UzUDT);
-# "keep" — оставлять (ANNOTATION_GUIDE.md, версия 1.0).
-VOICE_MODE = "keep"
+# Правило для понудительного залога (ANNOTATION_GUIDE.md, версия 1.1, решение автора 21.12.2026):
+# "strip" — снимать, если без аффикса остаётся глагол (как в UzUDT); "keep" — оставлять (версия 1.0).
+VOICE_MODE = "strip"
 NOMINAL = frozenset(("N", "A", "ADV", "NUM", "F", "PRON"))
 
 
@@ -257,18 +257,21 @@ def _repairs(rem, last_suffix):
             out.append(rem[:-2] + "q")                    # qishlog'i → qishloq
         elif rem.endswith("g"):
             out.append(rem[:-1] + "k")                    # yuragi → yurak
-        if len(rem) >= 3 and rem[-1] not in "aeiou'" and rem[-2] not in "aeiou":
+        if len(rem) >= 3 and rem[-1] == rem[-2]:
+            out.append(rem[:-1])                          # haqqi → haq, hissi → his (гласный между одинаковыми согласными не выпадает)
+        elif len(rem) >= 3 and rem[-1] not in "aeiou'" and rem[-2] not in "aeiou":
             head, tail = (rem[:-2], rem[-2:]) if rem.endswith("g'") else (rem[:-1], rem[-1])
             for v in ("i", "u", "a"):
                 out.append(head + v + tail)               # burni → burun, shahri → shahar, o'g'li → o'g'il
-        if len(rem) >= 3 and rem[-1] == rem[-2]:
-            out.append(rem[:-1])                          # haqqi → haq, hissi → his
     if last_suffix in ("qa", "qacha") and rem.endswith("q"):
         out.append(rem[:-1] + "g'")                       # toqqa → tog'
     if last_suffix in ("ka", "kacha") and rem.endswith("k"):
         out.append(rem[:-1] + "g")
     return out
 
+
+# Слова арабского происхождения, у которых перед -i, -im, -ing удваивается согласный: haq — haqqi, his — hissi
+GEMINATE_STEMS = frozenset(("haq", "his", "sir", "had", "tib", "zid", "xat", "hal", "rad", "qad", "shak", "zim", "dur"))
 
 NUM_SUFFIXES = ("tadan", "tacha", "ta", "lab", "inchi", "nchi", "ovlon", "ov", "ala")
 
@@ -368,33 +371,53 @@ def _verb_lemmas(stem):
             c = _causative_base(st)
             if c:
                 out.append((_reduce_voice(c) if VOICE_MODE == "strip" else st, extra + 0.8))
-            elif DENOMINAL.search(st) and len(st) >= 6:
-                out.append((st, extra + 1.6))               # haybatlan, g'azablan: глагол от имени, которого нет в словаре
+            elif len(st) >= 6 and is_nominal(DENOMINAL.sub("", st)):
+                out.append((st, extra + 1.6))               # haybatlan, g'azablan: глагола в словаре нет, но есть имя haybat, g'azab
     return out
 
 
 DENOMINAL = re.compile(r"(lan|lash|lashtir|la)$")
-# Глаголы, у которых конечное -t, -ir, -ar и т. п. не понудительный залог или давно стало частью слова
-KEEP_CAUSATIVE = frozenset(("yet", "kuzat", "tuzat", "yarat", "uzat", "o'tir", "o'tqaz", "kechir", "art", "qarat", "yubor"))
+# Глаголы, у которых конечное -t, -ir, -ar и т. п. не понудительный залог или у короткого глагола другой смысл
+# (ANNOTATION_GUIDE.md, решение автора 1): o'tir «сидеть» не от o't «пройти», chaqir «звать» не от chaq «жалить».
+KEEP_CAUSATIVE = frozenset(("yet", "kuzat", "tuzat", "yarat", "uzat", "o'tir", "o'ltir", "o'tqaz", "kechir", "art", "yubor",
+                            "chaqir", "bo'kir", "o'pir", "oqar", "shimar", "tarat", "yutqaz", "yutqiz", "turt", "surt", "kert"))
 
 
 def _causative_base(st):
-    """o'qit → o'qi, qoldir → qol, tushir → tush; иначе None."""
-    if st in KEEP_CAUSATIVE:
+    """o'qit → o'qi, qoldir → qol, tushir → tush, o'zgart → o'zgar; иначе None."""
+    if st in KEEP_CAUSATIVE or st.endswith("lashtir"):      # -lashtir: глагол от имени, остаётся целиком
         return None
-    for c in CAUSATIVE:
-        if st.endswith(c) and len(st) > len(c) + 1 and LEMMA_COUNT.get((st, "V"), 0) > 0 and LEMMA_COUNT.get((st[:-len(c)], "V"), 0) == 0:
-            return None                                     # в открытых данных встречалась только эта основа
+    if VOICE_MODE != "strip":
+        for c in CAUSATIVE:
+            if st.endswith(c) and len(st) > len(c) + 1 and LEMMA_COUNT.get((st, "V"), 0) > 0 and LEMMA_COUNT.get((st[:-len(c)], "V"), 0) == 0:
+                return None                                 # в открытых данных встречалась только эта основа
     for c in CAUSATIVE:
         if st.endswith(c) and len(st) > len(c) + 1:
             base = st[:-len(c)]
-            if c == "t" and not is_vowel_final(base):
-                continue
+            if c == "sat" and base != "ko'r":
+                continue                                    # -sat есть только у ko'rsat; oqsat = oqsa + t
+            if c == "t" and not (is_vowel_final(base) or (base[-1] in "ry" and len(base) >= 5)):
+                continue                                    # o'qit, ishlat; после согласного только o'zgart, ko'payt
             if c in ("ir", "ar", "iz") and is_vowel_final(base):
                 continue
             if is_verb(base):
                 return base
+            if c in ("kiz", "kaz") and base.endswith("k") and is_verb(base[:-1] + "g"):
+                return base[:-1] + "g"                      # tekkiz → teg
+            if c in ("qiz", "qaz") and base.endswith("q") and is_verb(base[:-1] + "g'"):
+                return base[:-1] + "g'"
     return None
+
+
+def _other_voice_inside(st):
+    """Есть ли в основе страдательный, возвратный или взаимный залог (с понудительным или без него)."""
+    for _ in range(3):
+        if _strip_voice(st):
+            return True
+        st = _causative_base(st) if VOICE_MODE == "strip" else None
+        if not st:
+            return False
+    return False
 
 
 def _reduce_voice(st):
@@ -453,6 +476,9 @@ def analyses(key, capitalized=False):
                 junk.add(key)
         for fix in _repairs(rem, last):
             if is_nominal(fix):
+                if fix in GEMINATE_STEMS and rem == fix + fix[-1]:
+                    put(fix, rem, cost - 0.1, "N")           # hissi: в словаре есть и hiss, словарная форма — his
+                    continue
                 put(fix, rem, cost + (0.0 if is_nominal(rem) else 0.15), "N")   # shahr и shahar: берём словарную shahar
                 if len(sufs) == 1:
                     junk.add(key)     # в словаре запись вроде shahri, burni: это форма с чередованием, а не лемма
@@ -488,16 +514,21 @@ def analyses(key, capitalized=False):
                 if not cands_v and st.endswith("ol") and len(st) > 3:      # kelolmadi = kel + ol + ma + di
                     cands_v = [(l, x + 0.6) for l, x in _verb_lemmas(st[:-2])]
                 for lemma, extra in cands_v:
-                    if end in ("ish", "sh") and lemma != st and is_nominal(st + end):
+                    if end in ("ish", "sh") and lemma != st and is_nominal(st + end) and (VOICE_MODE != "strip" or _other_voice_inside(st)):
                         extra += 1.5                         # ko'rinish, qurilish: устоявшееся существительное
                     put(lemma, st, cost + ecost + ncost + extra, "V")
     for j in junk:
         if j in cands and cands[j][2] == "N" and LEMMA_COUNT.get((j, "N"), 0) == 0:
             del cands[j]
     memo = FORM_LEMMA.get(key)                               # слово уже встречалось в открытых данных
-    if memo and (memo[0] == key or memo[0] in cands or (memo[2] >= 2 and (memo[0] in LEX or memo[0] in PRONOUNS))):
-        stem0 = cands[memo[0]][0] if memo[0] in cands else key
-        cands[memo[0]] = (stem0, -3.0, "V" if memo[1] == "V" else "MEMO")
+    if memo:
+        mlemma = memo[0]
+        if memo[1] == "V" and VOICE_MODE == "strip":         # в UT залог чаще оставлен: приводим к правилу
+            for _ in range(2):
+                mlemma = _causative_base(mlemma) or mlemma
+        if mlemma == key or mlemma in cands or (memo[2] >= 2 and (mlemma in LEX or mlemma in PRONOUNS)):
+            stem0 = cands[mlemma][0] if mlemma in cands else key
+            cands[mlemma] = (stem0, -3.0, "V" if memo[1] == "V" else "MEMO")
     return sorted(((l, s, c, p) for l, (s, c, p) in cands.items()), key=lambda x: (x[2], -len(x[0])))
 
 

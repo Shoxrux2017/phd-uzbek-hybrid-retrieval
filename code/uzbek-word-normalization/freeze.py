@@ -19,7 +19,7 @@ from udlib import sha256_file  # noqa: E402
 
 FILES = ["normalize.py", "data/lexicon.tsv", "data/lemma_counts.tsv", "data/form_lemma.tsv", "udlib.py", "tools.py", "evaluate.py",
          "build_lexicon.py", "build_priors.py", "EVAL_PROTOCOL.md", "ANNOTATION_GUIDE.md",
-         "data/dev_vocab_hashes.txt", "ud_data/uzudt_closed.conllu", "local/setB_sheet.xlsx"]
+         "data/dev_vocab_hashes.txt", "data/seen_closed_hashes.txt", "ud_data/uzudt_closed.conllu", "local/setB_sheet.xlsx"]
 FREEZE = os.path.join(HERE, "FREEZE.md")
 
 

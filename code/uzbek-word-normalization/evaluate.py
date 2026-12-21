@@ -121,7 +121,9 @@ def ud_tokens(path):
 
 
 def known_hashes():
-    h = {x.strip() for x in open(os.path.join(HERE, "data", "dev_vocab_hashes.txt"), encoding="utf-8") if x.strip() and not x.startswith("#")}
+    h = set()
+    for name in ("dev_vocab_hashes.txt", "seen_closed_hashes.txt"):      # материалы разработки и слова, увиденные до заморозки
+        h |= {x.strip() for x in open(os.path.join(HERE, "data", name), encoding="utf-8") if x.strip() and not x.startswith("#")}
     dev = os.path.join(HERE, "local", "dev_sample.csv")
     if os.path.exists(dev):
         h |= {word_hash(r["word"]) for r in csv.DictReader(open(dev, encoding="utf-8-sig"))}
