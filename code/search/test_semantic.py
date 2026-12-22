@@ -34,6 +34,7 @@ def direct_vectors(model, texts):
     import torch
     module = model.st[0]
     enc = module.tokenizer(texts, padding=True, truncation=True, max_length=512, return_tensors="pt")
+    enc = {k: v.to(module.auto_model.device) for k, v in enc.items()}       # на то же устройство, где модель
     with torch.no_grad():
         hidden = module.auto_model(input_ids=enc["input_ids"], attention_mask=enc["attention_mask"]).last_hidden_state
     if model.pooling == "cls":
@@ -44,7 +45,7 @@ def direct_vectors(model, texts):
     else:
         raise ValueError(f"неизвестный способ получения вектора: {model.pooling}")
     v = torch.nn.functional.normalize(v, dim=1)
-    return v.numpy(), [int(x) for x in enc["attention_mask"].sum(1)]
+    return v.cpu().numpy(), [int(x) for x in enc["attention_mask"].sum(1)]
 
 
 def main():
@@ -57,6 +58,7 @@ def main():
     ap.add_argument("--model", choices=("e5", "bge", "all"), default="all")
     ap.add_argument("--docs", default=os.path.join(default_work(), "docs.jsonl"))
     ap.add_argument("--index", default=None)
+    ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu", help="где считать: процессор или видеокарта NVIDIA")
     args = ap.parse_args()
     index = args.index or os.path.join(os.path.dirname(os.path.abspath(args.docs)), "index")
     docs = list(read_docs(args.docs))
@@ -81,8 +83,8 @@ def main():
         if not os.path.exists(os.path.join(semantic.store_dir(index, key), "settings.json")):
             print(f"\n{spec['repo']}: векторов нет, проверка пропущена (сначала py embed_docs.py --model {key})")
             continue
-        print(f"\n{spec['repo']}:", flush=True)
-        model = semantic.Model(key)
+        model = semantic.Model(key, device=args.device)
+        print(f"\n{spec['repo']} (считает {model.device_name()}):", flush=True)
         try:
             sem = semantic.SemanticIndex(index, key, ix.ids, model.settings())
         except RuntimeError as e:

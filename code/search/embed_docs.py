@@ -4,7 +4,9 @@
 Запуск:   python embed_docs.py                 обе модели по очереди, пробная выборка
           python embed_docs.py --model e5      только multilingual-e5-large
           python embed_docs.py --docs ФАЙЛ --index ПАПКА
+          python embed_docs.py --device cuda --batch 32     расчёт на видеокарте NVIDIA (нужна сборка PyTorch для неё)
 Расчёт можно прервать (Ctrl+C) и запустить снова: готовые векторы не пересчитываются.
+Пока идёт расчёт, программа не даёт Windows уйти в сон по времени простоя (крышку ноутбука не закрывать).
 Сначала должны быть построены индексы (build_index.py) и скачаны модели (fetch_models.py).
 Какой текст получает модель, записано в semantic.py: слова латиницей как написано, слова с кириллическими буквами
 в переводе в латиницу. Если векторы в папке посчитаны по прежнему правилу, пересчитываются только изменившиеся документы.
@@ -35,6 +37,7 @@ def main():
     ap.add_argument("--docs", default=os.path.join(default_work(), "docs.jsonl"))
     ap.add_argument("--index", default=None, help="папка индекса; по умолчанию index рядом с файлом документов")
     ap.add_argument("--batch", type=int, default=8, help="сколько текстов модель читает за один раз")
+    ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu", help="где считать: процессор (cpu) или видеокарта NVIDIA (cuda)")
     args = ap.parse_args()
     try:
         import torch
@@ -57,6 +60,8 @@ def main():
     if docs_sha != file_sha256(args.docs):
         sys.exit("Файл документов изменился после построения индекса. Сначала: py build_index.py")
     keys = ("e5", "bge") if args.model == "all" else (args.model,)
+    if semantic.keep_awake():
+        print("Пока идёт расчёт, компьютер не уйдёт в сон сам. Крышку не закрывайте, зарядку не отключайте.", flush=True)
     for key in keys:
         spec = semantic.MODELS[key]
         free = semantic.free_memory_gb()
@@ -64,16 +69,20 @@ def main():
               + (" — мало, закройте браузер и другие программы" if free is not None and free < 3.5 else ""), flush=True)
         t0 = time.time()
         try:
-            model = semantic.Model(key)
-        except FileNotFoundError as e:
+            model = semantic.Model(key, device=args.device)
+        except (FileNotFoundError, RuntimeError) as e:
             sys.exit(str(e))
         print(f"  модель загружена за {time.time() - t0:.0f} с; вектор из {model.dim} чисел; способ: {model.pooling}; "
-              f"предел {semantic.MAX_TOKENS} токенов; потоков процессора {torch.get_num_threads()}", flush=True)
+              f"предел {semantic.MAX_TOKENS} токенов; считает {model.device_name()}"
+              + (f", потоков {torch.get_num_threads()}" if model.device == "cpu" else f", порция {args.batch}"), flush=True)
         try:
             info = semantic.embed_collection(model, read_docs(args.docs), index, cards, lambda s: print(s, flush=True), args.batch)
         except RuntimeError as e:
+            if "out of memory" in str(e).lower():
+                sys.exit(f"Не хватило памяти ({model.device_name()}). Готовые векторы сохранены. Запустите снова с меньшей порцией, например --batch {max(1, args.batch // 2)}")
             sys.exit(str(e))
         info.update(model=model.settings(), docs_sha256=docs_sha, finished=time.strftime("%Y-%m-%d %H:%M:%S"), batch=args.batch,
+                    device=model.device, device_name=model.device_name(), computer=platform.node(),
                     threads=torch.get_num_threads(), torch=torch.__version__, transformers=transformers.__version__,
                     sentence_transformers=sentence_transformers.__version__, python=platform.python_version(),
                     platform=platform.platform(), processor=platform.processor())

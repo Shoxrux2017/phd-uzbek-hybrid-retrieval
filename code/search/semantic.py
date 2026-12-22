@@ -20,6 +20,10 @@
 
 Векторы хранятся в папке индекса, в подпапке sem_<модель>: частями, чтобы расчёт можно было прервать и продолжить.
 Вектор документа считается заново, только если изменился его текст.
+
+Где считать: по умолчанию на процессоре; Model(key, device="cuda") считает на видеокарте NVIDIA (нужна сборка PyTorch
+для видеокарты). Числа считаются с обычной точностью (32 бита) на обоих устройствах; векторы, посчитанные на
+процессоре и на видеокарте, могут расходиться в последних знаках, поэтому устройство записывается в runs.json.
 """
 import hashlib
 import json
@@ -46,6 +50,47 @@ OLD_TEXT_RULES = ("заголовок + перевод строки + текст
 DOC_SIGNS = ("\u02bb", "\u02bc")   # апострофы в переведённых словах документа: после o, g и в остальных местах
 QUERY_SIGNS = ("'", "'")           # апострофы в переведённых словах запроса: знак с клавиатуры
 PART_DOCS = 320            # документов в одном файле векторов
+PROGRESS_FIRST = 15        # первые две минуты ход расчёта печатается не чаще раза в 15 секунд,
+PROGRESS_LATER = 300       # дальше не чаще раза в 5 минут (долгий расчёт идёт много часов)
+PROGRESS_SWITCH = 120      # когда кончаются «первые минуты», секунд
+
+
+def how_long(seconds):
+    """Время словами: до полутора часов в минутах, дольше в часах."""
+    return f"{seconds / 60:.1f} мин" if seconds < 5400 else f"{seconds / 3600:.1f} ч"
+
+
+def pick_device(name):
+    """Где считать: "cpu" — процессор; "cuda" — видеокарта NVIDIA (ошибка, если PyTorch её не видит)."""
+    if name in (None, "cpu"):
+        return "cpu"
+    if name != "cuda":
+        raise ValueError("устройство: cpu или cuda")
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError("PyTorch не видит видеокарту NVIDIA: нужны сборка PyTorch для видеокарты и свежий драйвер. "
+                           "Без параметра --device расчёт идёт на процессоре.")
+    return "cuda"
+
+
+def finish_clock(seconds_left):
+    """Когда закончится расчёт: «24.12 в 05:10». В шаблоне времени только латинские знаки (так надёжнее в Windows)."""
+    t = time.localtime(time.time() + seconds_left)
+    return time.strftime("%d.%m", t) + " в " + time.strftime("%H:%M", t)
+
+
+def keep_awake():
+    """Пока работает программа, Windows не уходит в сон сама по времени простоя. Настройки питания не меняются:
+    после выхода из программы всё как было. Закрытая крышка и кнопка питания по-прежнему усыпляют компьютер."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        f = ctypes.windll.kernel32.SetThreadExecutionState
+        f.argtypes, f.restype = [ctypes.c_uint], ctypes.c_uint
+        return bool(f(0x80000000 | 0x00000001))          # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    except Exception:
+        return False
 
 
 def models_dir():
@@ -122,13 +167,14 @@ def free_memory_gb():
 class Model:
     """Загруженная модель: превращает тексты в векторы длины 1."""
 
-    def __init__(self, key, folder=None):
+    def __init__(self, key, folder=None, device="cpu"):
+        self.device = pick_device(device)
         from sentence_transformers import SentenceTransformer
         self.key, self.spec = key, MODELS[key]
         self.folder = folder or os.path.join(models_dir(), self.spec["name"])
         if not os.path.exists(os.path.join(self.folder, self.spec["weights"])):
             raise FileNotFoundError(f"Нет модели в папке {self.folder}. Сначала: py fetch_models.py")
-        self.st = SentenceTransformer(self.folder, device="cpu")
+        self.st = SentenceTransformer(self.folder, device=self.device)
         self.st.max_seq_length = MAX_TOKENS
         self.st.default_prompt_name = None           # метки ставит эта программа, а не библиотека
         pool = next((m for m in self.st if type(m).__name__ == "Pooling"), None)
@@ -136,8 +182,15 @@ class Model:
         self.pooling = cfg.get("pooling_mode") or ("cls" if cfg.get("pooling_mode_cls_token") else "mean" if cfg.get("pooling_mode_mean_tokens") else "?")
         self.dim = int(self.st.get_embedding_dimension())
 
+    def device_name(self):
+        if self.device == "cpu":
+            return "процессор"
+        import torch
+        return "видеокарта " + torch.cuda.get_device_name(0)
+
     def settings(self):
-        """Всё, от чего зависит вектор: при другом значении векторы считаются заново в другой папке."""
+        """Всё, от чего зависит вектор: при другом значении векторы считаются заново в другой папке.
+        Устройство (процессор или видеокарта) сюда не входит: оно меняет только последние знаки чисел."""
         return {"model": self.spec["repo"], "revision": self.spec["revision"], "max_tokens": MAX_TOKENS,
                 "query_prefix": self.spec["query_prefix"], "doc_prefix": self.spec["doc_prefix"],
                 "pooling": self.pooling, "normalized": True, "dim": self.dim, "text_rule": TEXT_RULE}
@@ -244,6 +297,7 @@ def embed_collection(model, docs, index_dir, cards, progress=print, batch_size=8
     if old_rule:
         progress("  в папке векторы, посчитанные по прежнему правилу текста: пересчитываются только документы, текст которых стал другим")
     todo, total, translated = [], 0, 0
+    progress("  читаю документы и готовлю текст для модели…")
     for d in docs:
         total += 1
         t = doc_text(d, cards)
@@ -258,25 +312,29 @@ def embed_collection(model, docs, index_dir, cards, progress=print, batch_size=8
             store.save_settings(want)
         progress(f"  все {total} векторов уже посчитаны")
         return info
+    progress(f"  считаю токены в {len(todo)} текстах (на большой коллекции это минута-две)…")
     counts = model.token_counts([t for _, _, t in todo])
     order = sorted(range(len(todo)), key=lambda i: -counts[i])          # длинные тексты рядом: меньше пустого счёта
     all_tokens = sum(counts)
     progress(f"  нужно посчитать {len(todo)} векторов из {total}; токенов {all_tokens}")
     t0, done_tokens, buf, shown = time.time(), 0, ([], [], []), time.time()
-    for a in range(0, len(order), 32):
-        group = order[a:a + 32]
+    step = max(32, batch_size)                    # столько текстов уходит в модель за один вызов
+    for a in range(0, len(order), step):
+        group = order[a:a + step]
         vec = model.encode_docs([todo[i][2] for i in group], batch_size)
         buf[0].extend(todo[i][0] for i in group)
         buf[1].extend(todo[i][1] for i in group)
         buf[2].append(vec)
         done_tokens += sum(counts[i] for i in group)
-        if len(buf[0]) >= PART_DOCS or a + 32 >= len(order):
+        if len(buf[0]) >= PART_DOCS or a + step >= len(order):
             store.add(buf[0], buf[1], np.concatenate(buf[2]))
             buf = ([], [], [])
-        if time.time() - shown >= 15 or a + 32 >= len(order):          # не чаще раза в 15 секунд
+        pause = PROGRESS_FIRST if time.time() - t0 < PROGRESS_SWITCH else PROGRESS_LATER
+        if time.time() - shown >= pause or a + step >= len(order):
             shown, spent = time.time(), time.time() - t0
             left = spent / done_tokens * (all_tokens - done_tokens)
-            progress(f"  {min(a + 32, len(order))} из {len(order)}; прошло {spent / 60:.1f} мин, осталось около {left / 60:.1f} мин")
+            progress(f"  {min(a + step, len(order))} из {len(order)}; прошло {how_long(spent)}, осталось около {how_long(left)}"
+                     + (f" (закончится примерно {finish_clock(left)})" if left >= 600 else "") + f"; {done_tokens / spent:.0f} токенов в секунду")
     if old_rule:
         store.save_settings(want)                     # только теперь: все векторы соответствуют новому правилу
     info.update(seconds=round(time.time() - t0, 1), tokens=all_tokens)
