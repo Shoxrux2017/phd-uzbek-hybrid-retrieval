@@ -4,6 +4,7 @@
 Запуск:   python search.py "qishloq maktabi"          один запрос
           python search.py                             запросы по одному, пустая строка — выход
 Параметры: --k 10 (сколько документов показать), --k1 1.2, --b 0.75, --variant u0|u|stem|lemma (один вариант),
+           --sem e5|bge (добавить семантический поиск этой моделью; сначала embed_docs.py),
            --index ПАПКА (по умолчанию search-work/trial/index).
 Для каждого варианта показаны термины запроса (в скобках — в скольких документах есть термин) и первые документы:
 место, оценка по формуле (2.10), номер, заголовок и вклад каждого слова запроса в оценку.
@@ -22,8 +23,20 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 
+def words_in(query):
+    from words import split_words
+    return bool(split_words(query))
+
+
 def num(x):
     return f"{x:.2f}".replace(".", ",")
+
+
+def show_semantic(ix, sem, model, query, k):
+    print(f"\n== семантический поиск ({model.spec['name']}), близость от -1 до 1")
+    for place, (doc_id, score) in enumerate(sem.search(model.encode_query(query), k), 1):
+        i = ix.ids.index(doc_id)
+        print(f"{place:3}. {num(score):>7}  {doc_id:<28} {ix.titles[i][:60]}")
 
 
 def show(ix, cards, query, variants, k, k1, b):
@@ -52,6 +65,7 @@ def main():
     ap.add_argument("--k1", type=float, default=None)
     ap.add_argument("--b", type=float, default=None)
     ap.add_argument("--variant", choices=("u0", "u", "stem", "lemma"), default=None)
+    ap.add_argument("--sem", choices=("e5", "bge"), default=None, help="добавить семантический поиск этой моделью")
     args = ap.parse_args()
     try:
         import numpy  # noqa: F401
@@ -71,9 +85,22 @@ def main():
     k1 = lexical.K1 if args.k1 is None else args.k1
     b = lexical.B if args.b is None else args.b
     variants = (args.variant,) if args.variant else lexical.VARIANTS
+    sem = model = None
+    if args.sem:
+        try:
+            import semantic
+            print(f"Загружаю модель {semantic.MODELS[args.sem]['name']} (около минуты, дольше при нехватке памяти)…", flush=True)
+            model = semantic.Model(args.sem)
+            sem = semantic.SemanticIndex(index, args.sem, ix.ids)
+        except ImportError:
+            sys.exit("Не установлена библиотека. Команда: py -m pip install sentence-transformers")
+        except (FileNotFoundError, KeyError, RuntimeError) as e:
+            sys.exit(str(e))
     print(f"Документов: {ix.n_docs}; средняя длина {ix.avgdl:.0f} слов; k1 = {num(k1)}, b = {num(b)}")
     if args.query:
         show(ix, cards, " ".join(args.query), variants, args.k, k1, b)
+        if sem is not None:
+            show_semantic(ix, sem, model, " ".join(args.query), args.k)
         return 0
     while True:
         try:
@@ -83,6 +110,8 @@ def main():
         if not query:
             break
         show(ix, cards, query, variants, args.k, k1, b)
+        if sem is not None and words_in(query):
+            show_semantic(ix, sem, model, query, args.k)
     return 0
 
 
