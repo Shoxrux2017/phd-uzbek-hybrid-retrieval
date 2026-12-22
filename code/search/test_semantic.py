@@ -4,7 +4,8 @@
 1. Вектор считается так, как задано авторами модели: вектор программы сравнивается с вектором, посчитанным
    напрямую из выхода сети (среднее по токенам у E5, первый токен у BGE-M3), на текстах с латиницей, кириллицей,
    апострофами и на тексте длиннее 512 токенов.
-2. Сохранённые векторы документов совпадают с посчитанными заново.
+2. Сохранённые векторы документов совпадают с посчитанными заново (случайные документы и документы, в которых
+   есть слова с кириллическими буквами: их модель получает в переводе в латиницу, см. semantic.py).
 3. Поиск по заголовку: запрос — заголовок документа, документ должен найтись. Это проверка, что поиск работает,
    а не оценка качества: заголовок стоит в начале текста документа. Рядом для сравнения лексический поиск по леммам.
 """
@@ -82,7 +83,14 @@ def main():
             continue
         print(f"\n{spec['repo']}:", flush=True)
         model = semantic.Model(key)
-        sem = semantic.SemanticIndex(index, key, ix.ids)
+        try:
+            sem = semantic.SemanticIndex(index, key, ix.ids, model.settings())
+        except RuntimeError as e:
+            print("  " + str(e))
+            bad += 1
+            del model
+            gc.collect()
+            continue
         texts = [spec["doc_prefix"] + t for t in SAMPLES]
         mine, (ref, lengths) = model.encode(texts), direct_vectors(model, texts)
         cos = (mine * ref).sum(1)
@@ -91,15 +99,19 @@ def main():
         print(f"  1. способ «{model.pooling}», вектор из {model.dim} чисел; токенов в текстах проверки: {lengths}; "
               f"наименьшее сходство с прямым расчётом {cos.min():.6f} — {'совпало' if ok else 'НЕ СОВПАЛО'}", flush=True)
         some = rng.sample(docs, min(8, len(docs)))
-        again = model.encode_docs([semantic.doc_text(d) for d in some])
+        moved = [d for d in docs if semantic.doc_text(d, cards) != semantic.clean((d.get("title") or "") + "\n" + (d.get("text") or ""))]
+        extra = rng.sample(moved, min(8, len(moved)))
+        some = some + [d for d in extra if d not in some]
+        again = model.encode_docs([semantic.doc_text(d, cards) for d in some])
         stored = sem.matrix[[ix.ids.index(d["id"]) for d in some]]
         cos2 = (again * stored).sum(1)
         ok = bool(cos2.min() > 0.9999)
         bad += not ok
-        print(f"  2. сохранённые векторы и посчитанные заново ({len(some)} документов): наименьшее сходство {cos2.min():.6f} — {'совпало' if ok else 'НЕ СОВПАЛО'}", flush=True)
+        print(f"  2. сохранённые векторы и посчитанные заново ({len(some)} документов, из них {len(extra)} со словами в переводе; "
+              f"всего таких документов {len(moved)}): наименьшее сходство {cos2.min():.6f} — {'совпало' if ok else 'НЕ СОВПАЛО'}", flush=True)
         top1 = top10 = 0
         for d in queries:
-            top = [i for i, _ in sem.search(model.encode_query(d["title"]), 10)]
+            top = [i for i, _ in sem.search(model.encode_query(d["title"], cards), 10)]
             top1 += top[:1] == [d["id"]]
             top10 += d["id"] in top
         print(f"  3. поиск по заголовку, {len(queries)} запросов: документ на первом месте у {top1}, в первой десятке у {top10} "

@@ -6,6 +6,8 @@
           python embed_docs.py --docs ФАЙЛ --index ПАПКА
 Расчёт можно прервать (Ctrl+C) и запустить снова: готовые векторы не пересчитываются.
 Сначала должны быть построены индексы (build_index.py) и скачаны модели (fetch_models.py).
+Какой текст получает модель, записано в semantic.py: слова латиницей как написано, слова с кириллическими буквами
+в переводе в латиницу. Если векторы в папке посчитаны по прежнему правилу, пересчитываются только изменившиеся документы.
 На время расчёта лучше закрыть браузер и другие большие программы: модель занимает около 3 ГБ памяти.
 """
 import argparse
@@ -41,6 +43,11 @@ def main():
     except ImportError:
         sys.exit("Не установлена библиотека. Команда: py -m pip install sentence-transformers")
     import semantic
+    from cards import Cards
+    try:
+        cards = Cards()
+    except RuntimeError as e:
+        sys.exit(str(e))
     index = args.index or os.path.join(os.path.dirname(os.path.abspath(args.docs)), "index")
     meta_path = os.path.join(index, "meta.json")
     if not os.path.exists(meta_path):
@@ -63,7 +70,7 @@ def main():
         print(f"  модель загружена за {time.time() - t0:.0f} с; вектор из {model.dim} чисел; способ: {model.pooling}; "
               f"предел {semantic.MAX_TOKENS} токенов; потоков процессора {torch.get_num_threads()}", flush=True)
         try:
-            info = semantic.embed_collection(model, read_docs(args.docs), index, lambda s: print(s, flush=True), args.batch)
+            info = semantic.embed_collection(model, read_docs(args.docs), index, cards, lambda s: print(s, flush=True), args.batch)
         except RuntimeError as e:
             sys.exit(str(e))
         info.update(model=model.settings(), docs_sha256=docs_sha, finished=time.strftime("%Y-%m-%d %H:%M:%S"), batch=args.batch,
@@ -75,7 +82,8 @@ def main():
             info["tokens_per_second"] = round(speed, 1)
             print(f"  готово: {info['computed']} векторов за {info['seconds'] / 60:.1f} мин; {speed:.0f} токенов в секунду, "
                   f"{info['seconds'] / info['computed']:.2f} с на документ", flush=True)
-            print(f"  оценка: 100 000 частей по 150 слов (около 350 токенов каждая) заняли бы {100000 * 350 / speed / 3600:.0f} ч", flush=True)
+            if info["computed"] >= 200:
+                print(f"  оценка: при такой скорости 30 млн токенов (примерно вся коллекция из 100 000 частей) заняли бы {30e6 / speed / 3600:.0f} ч", flush=True)
             log = os.path.join(semantic.store_dir(index, key), "runs.json")       # сведения о каждом расчёте: время, скорость, версии
             runs = json.load(open(log, encoding="utf-8")) if os.path.exists(log) else []
             with open(log, "w", encoding="utf-8", newline="\n") as f:

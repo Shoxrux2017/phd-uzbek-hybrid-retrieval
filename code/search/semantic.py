@@ -9,9 +9,14 @@
 Векторы приводятся к длине 1, близость — скалярное произведение (косинус). Поиск точный: запрос сравнивается
 с каждым документом. Документы с равной близостью идут в порядке номеров (id), как в лексическом поиске.
 
-Текст документа для модели: заголовок, перевод строки, текст — как написано (форма NFC, без невидимых знаков);
-регистр, апострофы и письменность не меняются. Это рабочее решение первой версии: какой текст подавать модели,
-проверяется отдельно.
+Текст для модели (решения автора 22.12.2026 по двум опытам, exp_apostrophe.py и exp_script.py):
+  - документ: заголовок, перевод строки, текст (форма NFC, без невидимых знаков);
+  - слова, написанные латиницей, подаются как написано: регистр и знаки апострофа не меняются;
+  - слово, в котором есть кириллические буквы, заменяется единой записью зафиксированной программы нормализации
+    (латиница, та же запись, что в лексическом поиске); заглавные буквы сохраняются; апострофы в таких словах:
+    в документе ʻ (U+02BB) после o, g и ʼ (U+02BC) в остальных местах, в запросе прямой знак ' (U+0027);
+  - запрос обрабатывается так же, как документ: запрос кириллицей модель получает латиницей.
+Файл документов при этом не меняется: перевод делается здесь, перед моделью.
 
 Векторы хранятся в папке индекса, в подпапке sem_<модель>: частями, чтобы расчёт можно было прервать и продолжить.
 Вектор документа считается заново, только если изменился его текст.
@@ -23,7 +28,7 @@ import time
 
 import numpy as np
 
-from words import clean
+from words import WORD_RE, clean, lower_key
 
 MAX_TOKENS = 512
 MODELS = {
@@ -34,7 +39,12 @@ MODELS = {
             "revision": "5617a9f61b028005a4858fdac845db406aefb181", "query_prefix": "", "doc_prefix": "",
             "weights": "pytorch_model.bin"},      # в этой версии модели веса лежат только в таком файле
 }
-TEXT_RULE = "заголовок + перевод строки + текст; NFC, без невидимых знаков; регистр, апострофы и письменность как в источнике"
+TEXT_RULE = ("заголовок + перевод строки + текст; NFC, без невидимых знаков; слова латиницей как в источнике; "
+             "слова с кириллическими буквами — единой записью normalize.py (латиница), заглавные буквы сохранены, "
+             "апострофы U+02BB после o, g и U+02BC в остальных местах")
+OLD_TEXT_RULES = ("заголовок + перевод строки + текст; NFC, без невидимых знаков; регистр, апострофы и письменность как в источнике",)
+DOC_SIGNS = ("\u02bb", "\u02bc")   # апострофы в переведённых словах документа: после o, g и в остальных местах
+QUERY_SIGNS = ("'", "'")           # апострофы в переведённых словах запроса: знак с клавиатуры
 PART_DOCS = 320            # документов в одном файле векторов
 
 
@@ -43,9 +53,44 @@ def models_dir():
     return os.path.join(os.path.dirname(default_work()), "models")
 
 
-def doc_text(doc):
+def has_cyr(word):
+    return any("\u0400" <= c <= "\u04ff" for c in word)
+
+
+def restore_case(source, result):
+    if len(source) > 1 and source.isupper():
+        return result.upper()
+    if source[:1].isupper():
+        return result[:1].upper() + result[1:]
+    return result
+
+
+def to_latin(text, cards, signs):
+    """Текст, в котором слова с кириллическими буквами заменены единой записью (латиница); остальное не меняется.
+    cards — карточки слов (cards.Cards); signs — пара знаков апострофа для переведённых слов: после o, g и в остальных
+    местах. То же правило, что проверено в опыте exp_script.py (функция text_to_latin)."""
+    after_og, other = signs
+
+    def fix(m):
+        w = m.group(0)
+        if not has_cyr(w):
+            return w
+        u = cards.card(lower_key(w))["u"]
+        if not u:
+            return w
+        u = restore_case(w, u)
+        return "".join((after_og if i and u[i - 1] in "oOgG" else other) if c == "'" else c for i, c in enumerate(u))
+    return WORD_RE.sub(fix, clean(text))
+
+
+def doc_text(doc, cards):
     """Текст документа, который получает модель (без метки модели)."""
-    return clean((doc.get("title") or "") + "\n" + (doc.get("text") or ""))
+    return to_latin((doc.get("title") or "") + "\n" + (doc.get("text") or ""), cards, DOC_SIGNS)
+
+
+def query_text(query, cards):
+    """Текст запроса, который получает модель (без метки модели)."""
+    return to_latin(query, cards, QUERY_SIGNS)
 
 
 def text_hash(text):
@@ -104,8 +149,8 @@ class Model:
     def encode_docs(self, texts, batch_size=8):
         return self.encode([self.spec["doc_prefix"] + t for t in texts], batch_size)
 
-    def encode_query(self, query):
-        return self.encode([self.spec["query_prefix"] + clean(query)])[0]
+    def encode_query(self, query, cards):
+        return self.encode([self.spec["query_prefix"] + query_text(query, cards)])[0]
 
     def token_counts(self, texts):
         """Сколько токенов модель прочитает в каждом тексте (не больше MAX_TOKENS, вместе со служебными)."""
@@ -120,7 +165,10 @@ class Model:
 class VectorStore:
     """Векторы документов одной модели, записанные частями: part-00000.npz, part-00001.npz, …"""
 
-    def __init__(self, folder, settings=None):
+    def __init__(self, folder, settings=None, old_text_rule_ok=False):
+        """old_text_rule_ok: не считать ошибкой векторы, посчитанные по прежнему правилу текста (OLD_TEXT_RULES).
+        Вектор хранится вместе с отпечатком своего текста, поэтому при новом правиле достаточно пересчитать
+        документы, текст которых стал другим; это делает embed_collection и после этого записывает новое правило."""
         self.folder = folder
         os.makedirs(folder, exist_ok=True)
         meta = os.path.join(folder, "settings.json")
@@ -129,8 +177,11 @@ class VectorStore:
                 self.settings = json.load(f)
             if settings is not None and settings != self.settings:
                 diff = [k for k in settings if settings[k] != self.settings.get(k)]
-                raise RuntimeError(f"В папке {folder} лежат векторы, посчитанные с другими настройками ({', '.join(diff)}). "
-                                   "Удалите эту папку или посчитайте векторы в другой.")
+                old_rule = diff == ["text_rule"] and self.settings.get("text_rule") in OLD_TEXT_RULES
+                if not (old_text_rule_ok and old_rule):
+                    raise RuntimeError(f"В папке {folder} лежат векторы, посчитанные с другими настройками ({', '.join(diff)}). "
+                                       + ("Запустите py embed_docs.py: пересчитаются только документы, текст которых изменился."
+                                          if old_rule else "Удалите эту папку или посчитайте векторы в другой."))
         else:
             if settings is None:
                 raise FileNotFoundError(f"В папке {folder} нет векторов. Сначала: py embed_docs.py")
@@ -143,6 +194,13 @@ class VectorStore:
             z = np.load(os.path.join(folder, name))
             for row, (i, h) in enumerate(zip(z["ids"].tolist(), z["hashes"].tolist())):
                 self.where[i] = (h, p, row)           # более поздняя часть заменяет более раннюю
+
+    def save_settings(self, settings):
+        self.settings = settings
+        tmp = os.path.join(self.folder, "tmp-settings.json")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(settings, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, os.path.join(self.folder, "settings.json"))
 
     def has(self, doc_id, h):
         w = self.where.get(doc_id)
@@ -177,18 +235,27 @@ def store_dir(index_dir, key):
     return os.path.join(index_dir, "sem_" + key)
 
 
-def embed_collection(model, docs, index_dir, progress=print, batch_size=8):
-    """Считает недостающие векторы документов и дописывает их в хранилище. Возвращает сведения о расчёте."""
-    store = VectorStore(store_dir(index_dir, model.key), model.settings())
-    todo, total = [], 0
+def embed_collection(model, docs, index_dir, cards, progress=print, batch_size=8):
+    """Считает недостающие векторы документов и дописывает их в хранилище. Возвращает сведения о расчёте.
+    cards — карточки слов (cards.Cards): нужны для перевода кириллических слов в латиницу."""
+    want = model.settings()
+    store = VectorStore(store_dir(index_dir, model.key), want, old_text_rule_ok=True)
+    old_rule = store.settings != want
+    if old_rule:
+        progress("  в папке векторы, посчитанные по прежнему правилу текста: пересчитываются только документы, текст которых стал другим")
+    todo, total, translated = [], 0, 0
     for d in docs:
         total += 1
-        t = doc_text(d)
+        t = doc_text(d, cards)
+        translated += t != clean((d.get("title") or "") + "\n" + (d.get("text") or ""))
         h = text_hash(model.spec["doc_prefix"] + t)
         if not store.has(d["id"], h):
             todo.append((d["id"], h, t))
-    info = {"docs": total, "computed": len(todo), "seconds": 0.0, "tokens": 0}
+    info = {"docs": total, "computed": len(todo), "seconds": 0.0, "tokens": 0, "docs_with_translated_words": translated}
+    progress(f"  документов {total}; из них с переведёнными в латиницу словами {translated}")
     if not todo:
+        if old_rule:
+            store.save_settings(want)
         progress(f"  все {total} векторов уже посчитаны")
         return info
     counts = model.token_counts([t for _, _, t in todo])
@@ -210,6 +277,8 @@ def embed_collection(model, docs, index_dir, progress=print, batch_size=8):
             shown, spent = time.time(), time.time() - t0
             left = spent / done_tokens * (all_tokens - done_tokens)
             progress(f"  {min(a + 32, len(order))} из {len(order)}; прошло {spent / 60:.1f} мин, осталось около {left / 60:.1f} мин")
+    if old_rule:
+        store.save_settings(want)                     # только теперь: все векторы соответствуют новому правилу
     info.update(seconds=round(time.time() - t0, 1), tokens=all_tokens)
     return info
 
@@ -217,8 +286,14 @@ def embed_collection(model, docs, index_dir, progress=print, batch_size=8):
 class SemanticIndex:
     """Векторы всех документов индекса в порядке docs.tsv (то есть в порядке id)."""
 
-    def __init__(self, index_dir, key, ids):
-        self.store = VectorStore(store_dir(index_dir, key))
+    def __init__(self, index_dir, key, ids, settings=None):
+        """settings — настройки загруженной модели (Model.settings()): если векторы посчитаны с другими, будет ошибка."""
+        folder = store_dir(index_dir, key)
+        self.store = VectorStore(folder)
+        if settings is not None and settings != self.store.settings:
+            diff = [k for k in settings if settings[k] != self.store.settings.get(k)]
+            raise RuntimeError(f"Векторы в папке {folder} посчитаны с другими настройками ({', '.join(diff)}). "
+                               f"Сначала: py embed_docs.py --model {key}")
         self.ids = list(ids)
         self.matrix = self.store.matrix(self.ids)
 

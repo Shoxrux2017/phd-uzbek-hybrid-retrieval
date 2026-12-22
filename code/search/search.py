@@ -10,6 +10,7 @@
 место, оценка по формуле (2.10), номер, заголовок и вклад каждого слова запроса в оценку.
 С параметром --sem после лексических списков идут семантический список и объединение по местам (RRF, fusion.py):
 для каждого лексического варианта свой объединённый список, с местами документа в обоих исходных списках.
+Запрос кириллицей семантическая модель получает в латинице (semantic.query_text); это показано в выводе.
 """
 import argparse
 import os
@@ -60,7 +61,7 @@ def show(ix, cards, query, variants, k, k1, b, sem=None, model=None):
     if not split_words(query):
         print("В запросе нет слов.")
         return
-    vector = model.encode_query(query) if sem is not None else None
+    vector = model.encode_query(query, cards) if sem is not None else None
     res = collect(ix, cards, query, variants, k1, b, sem, vector, max(k, fusion.DEPTH))
     row = {d: i for i, d in enumerate(ix.ids)}
     for v in variants:
@@ -75,6 +76,11 @@ def show(ix, cards, query, variants, k, k1, b, sem=None, model=None):
         return
     name = model.spec["name"]
     print(f"\n== семантический поиск ({name}), близость от -1 до 1")
+    import semantic
+    from words import clean
+    seen = semantic.query_text(query, cards)
+    if seen != clean(query):
+        print(f"   модель получила запрос в латинице: {seen}")
     for place, (doc_id, score) in enumerate(res["sem"][:k], 1):
         print(f"{place:3}. {num(score):>7}  {doc_id:<28} {ix.titles[row[doc_id]][:60]}")
     for v in variants:
@@ -123,7 +129,7 @@ def main():
             import semantic
             print(f"Загружаю модель {semantic.MODELS[args.sem]['name']} (около минуты, дольше при нехватке памяти)…", flush=True)
             model = semantic.Model(args.sem)
-            sem = semantic.SemanticIndex(index, args.sem, ix.ids)
+            sem = semantic.SemanticIndex(index, args.sem, ix.ids, model.settings())
         except ImportError:
             sys.exit("Не установлена библиотека. Команда: py -m pip install sentence-transformers")
         except (FileNotFoundError, KeyError, RuntimeError) as e:
