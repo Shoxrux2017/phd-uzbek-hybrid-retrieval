@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Лексический поиск по готовому индексу: четыре варианта рядом.
+"""Поиск по готовому индексу: лексические варианты рядом, семантический список и их объединение.
 
 Запуск:   python search.py "qishloq maktabi"          один запрос
           python search.py                             запросы по одному, пустая строка — выход
 Параметры: --k 10 (сколько документов показать), --k1 1.2, --b 0.75, --variant u0|u|stem|lemma (один вариант),
-           --sem e5|bge (добавить семантический поиск этой моделью; сначала embed_docs.py),
+           --sem e5|bge (добавить семантический поиск этой моделью и объединение; сначала embed_docs.py),
            --index ПАПКА (по умолчанию search-work/trial/index).
 Для каждого варианта показаны термины запроса (в скобках — в скольких документах есть термин) и первые документы:
 место, оценка по формуле (2.10), номер, заголовок и вклад каждого слова запроса в оценку.
+С параметром --sem после лексических списков идут семантический список и объединение по местам (RRF, fusion.py):
+для каждого лексического варианта свой объединённый список, с местами документа в обоих исходных списках.
 """
 import argparse
 import os
@@ -23,49 +25,79 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 
-def words_in(query):
-    from words import split_words
-    return bool(split_words(query))
-
-
 def num(x):
     return f"{x:.2f}".replace(".", ",")
 
 
-def show_semantic(ix, sem, model, query, k):
-    print(f"\n== семантический поиск ({model.spec['name']}), близость от -1 до 1")
-    for place, (doc_id, score) in enumerate(sem.search(model.encode_query(query), k), 1):
-        i = ix.ids.index(doc_id)
-        print(f"{place:3}. {num(score):>7}  {doc_id:<28} {ix.titles[i][:60]}")
+def num4(x):
+    return f"{x:.4f}".replace(".", ",")
 
 
-def show(ix, cards, query, variants, k, k1, b):
+def collect(ix, cards, query, variants, k1, b, sem=None, query_vector=None, depth=None):
+    """Все списки по одному запросу. Каждый список: [(id, оценка), ...], не длиннее depth (по умолчанию 100).
+
+    Возвращает словарь: terms[вариант] — термины запроса; lex[вариант] — лексический список;
+    sem — семантический список или None; rrf[вариант] — объединение лексического и семантического (fusion.rrf).
+    """
+    import fusion
+    import lexical
+    depth = depth or fusion.DEPTH
+    out = {"terms": {}, "lex": {}, "sem": None, "rrf": {}}
+    for v in variants:
+        out["terms"][v] = lexical.query_terms(query, cards, v)
+        out["lex"][v] = ix.search(v, out["terms"][v], depth, k1, b)
+    if sem is not None:
+        out["sem"] = sem.search(query_vector, depth)
+        for v in variants:
+            out["rrf"][v] = fusion.rrf({"lex": [d for d, _ in out["lex"][v]], "sem": [d for d, _ in out["sem"]]})
+    return out
+
+
+def show(ix, cards, query, variants, k, k1, b, sem=None, model=None):
+    import fusion
     import lexical
     from words import split_words
     if not split_words(query):
         print("В запросе нет слов.")
         return
+    vector = model.encode_query(query) if sem is not None else None
+    res = collect(ix, cards, query, variants, k1, b, sem, vector, max(k, fusion.DEPTH))
+    row = {d: i for i, d in enumerate(ix.ids)}
     for v in variants:
-        terms = lexical.query_terms(query, cards, v)
+        terms = res["terms"][v]
         print(f"\n== {lexical.VARIANT_TITLES[v]}: " + ", ".join(f"{t} ({ix.df(v, t)})" for t in terms))
-        found = ix.search(v, terms, k, k1, b)
-        if not found:
+        if not res["lex"][v]:
             print("   ничего не найдено")
-        for place, (doc_id, score) in enumerate(found, 1):
-            title = ix.titles[ix.ids.index(doc_id)][:60]
+        for place, (doc_id, score) in enumerate(res["lex"][v][:k], 1):
             parts = "; ".join(f"{t} {num(c)}" for t, _, _, f, c in ix.explain(v, terms, doc_id, k1, b) if f)
-            print(f"{place:3}. {num(score):>7}  {doc_id:<28} {title}\n              вклад: {parts}")
+            print(f"{place:3}. {num(score):>7}  {doc_id:<28} {ix.titles[row[doc_id]][:60]}\n              вклад: {parts}")
+    if sem is None:
+        return
+    name = model.spec["name"]
+    print(f"\n== семантический поиск ({name}), близость от -1 до 1")
+    for place, (doc_id, score) in enumerate(res["sem"][:k], 1):
+        print(f"{place:3}. {num(score):>7}  {doc_id:<28} {ix.titles[row[doc_id]][:60]}")
+    for v in variants:
+        fused = res["rrf"][v]
+        both = sum(1 for e in fused if e["places"]["lex"] and e["places"]["sem"])
+        print(f"\n== объединение по местам (RRF): {lexical.VARIANT_TITLES[v]} + {name}")
+        print(f"   первые {fusion.DEPTH} мест каждого списка: в лексическом {min(len(res['lex'][v]), fusion.DEPTH)} документов, "
+              f"в семантическом {min(len(res['sem']), fusion.DEPTH)}; разных документов {len(fused)}, из них в обоих списках {both}")
+        for place, e in enumerate(fused[:k], 1):
+            lex_place, sem_place = (e["places"][key] or f"нет (среди первых {fusion.DEPTH})" for key in ("lex", "sem"))
+            print(f"{place:3}. {num4(e['score']):>7}  {e['id']:<28} {ix.titles[row[e['id']]][:60]}\n"
+                  f"              места: в лексическом списке {lex_place}, в семантическом {sem_place}")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Лексический поиск: четыре варианта рядом")
+    ap = argparse.ArgumentParser(description="Поиск: лексические варианты, семантический список и их объединение")
     ap.add_argument("query", nargs="*", help="запрос; без него программа спрашивает запросы по одному")
     ap.add_argument("--index", default=None)
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--k1", type=float, default=None)
     ap.add_argument("--b", type=float, default=None)
     ap.add_argument("--variant", choices=("u0", "u", "stem", "lemma"), default=None)
-    ap.add_argument("--sem", choices=("e5", "bge"), default=None, help="добавить семантический поиск этой моделью")
+    ap.add_argument("--sem", choices=("e5", "bge"), default=None, help="добавить семантический поиск этой моделью и объединение списков")
     args = ap.parse_args()
     try:
         import numpy  # noqa: F401
@@ -98,9 +130,7 @@ def main():
             sys.exit(str(e))
     print(f"Документов: {ix.n_docs}; средняя длина {ix.avgdl:.0f} слов; k1 = {num(k1)}, b = {num(b)}")
     if args.query:
-        show(ix, cards, " ".join(args.query), variants, args.k, k1, b)
-        if sem is not None:
-            show_semantic(ix, sem, model, " ".join(args.query), args.k)
+        show(ix, cards, " ".join(args.query), variants, args.k, k1, b, sem, model)
         return 0
     while True:
         try:
@@ -109,9 +139,7 @@ def main():
             break
         if not query:
             break
-        show(ix, cards, query, variants, args.k, k1, b)
-        if sem is not None and words_in(query):
-            show_semantic(ix, sem, model, query, args.k)
+        show(ix, cards, query, variants, args.k, k1, b, sem, model)
     return 0
 
 
