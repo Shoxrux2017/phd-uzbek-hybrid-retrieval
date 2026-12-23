@@ -89,7 +89,9 @@ def test_collection(cards, index_dir, docs_path, n_queries=200):
     ix = lexical.Index(index_dir)
     rng = random.Random(20261222)
     queries = sample_queries(docs, rng, n_queries)
-    words = {d["id"]: lexical.doc_words(d) for d in docs}
+    same = {}                                           # одно и то же слово хранится один раз: меньше памяти на большой коллекции
+    words = {d["id"]: [same.setdefault(w, w) for w in lexical.doc_words(d)] for d in docs}
+    del docs, same
     bad, worst = 0, 0.0
     try:
         import bm25s
@@ -138,6 +140,7 @@ def test_collection(cards, index_dir, docs_path, n_queries=200):
             line += f"; bm25s: оценки совпали у {close}, первые 100 мест у {same} запросов из {len(queries)}"
             bad += close != len(queries)
         print(line, flush=True)
+        terms = counts = None                           # освободить память до следующего варианта
     if bm25s is None:
         print("  Библиотека bm25s не установлена: сравнение с ней пропущено.")
     return bad
@@ -150,7 +153,8 @@ def main():
     from build_index import default_work
     index_dir, docs_path = (sys.argv[1], sys.argv[2]) if len(sys.argv) >= 3 else (os.path.join(default_work(), "index"), os.path.join(default_work(), "docs.jsonl"))
     if os.path.exists(os.path.join(index_dir, "docs.tsv")) and os.path.exists(docs_path):
-        print(f"2. Коллекция {docs_path} (меньше минуты):", flush=True)
+        wait = "несколько минут" if os.path.getsize(docs_path) > 50 * 2 ** 20 else "меньше минуты"
+        print(f"2. Коллекция {docs_path} ({wait}):", flush=True)
         bad += test_collection(cards, index_dir, docs_path)
     else:
         print("2. Индекса или файла документов нет: проверка на коллекции пропущена.")
