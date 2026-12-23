@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Поиск по коллекции</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #FBFCFD;
+  --ink: #16233F;
+  --muted: #58657F;
+  --rule: #D5DCE4;
+  --lex: #1E4FC2;        /* лексический список */
+  --sem: #0A7B83;        /* семантический список */
+  --mark: #FFE9AA;       /* слово запроса в тексте */
+  --mark-line: #C48600;
+  --same: #EDF2FB;       /* тот же документ в других списках */
+  --bad: #A3311D;
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", sans-serif;
+  --serif: "Sitka Heading", "Sitka Text", Cambria, Georgia, "Noto Serif", serif;
+  --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg); color: var(--ink); font: 15px/1.45 var(--sans);
+}
+:focus-visible { outline: 2px solid var(--lex); outline-offset: 2px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Верх страницы: запрос и настройки */
+.top { padding: 12px 28px 12px; }
+.ask { display: flex; gap: 14px; align-items: stretch; }
+.ask input {
+  flex: 1; min-width: 0; padding: 4px 2px 6px; border: 0; border-bottom: 3px solid var(--ink); border-radius: 0;
+  background: transparent; color: var(--ink); font: 28px/1.25 var(--serif);
+}
+.ask input::placeholder { color: var(--muted); opacity: .75; }
+.ask input:focus-visible { outline: 0; border-bottom-color: var(--lex); }
+.ask button {
+  padding: 0 28px; border: 0; border-radius: 2px; background: var(--ink); color: #fff; font: 600 16px var(--sans); cursor: pointer;
+}
+.ask button:hover { background: #24365E; }
+.ask button:disabled { background: var(--muted); cursor: progress; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; margin-top: 12px; font-size: 14px; }
+.controls fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 0; margin: 0; padding: 0; border: 0; }
+.controls legend { float: left; margin-right: 10px; padding: 0; }
+.opt input { position: absolute; opacity: 0; pointer-events: none; }
+.opt span {
+  display: block; margin-left: -1px; padding: 3px 13px 4px; border: 1px solid var(--rule); background: #fff; cursor: pointer;
+}
+.opt:first-of-type span { margin-left: 0; }
+.opt input:checked + span { position: relative; border-color: var(--lex); background: var(--lex); color: #fff; }
+.opt input:focus-visible + span { position: relative; outline: 2px solid var(--lex); outline-offset: 2px; }
+.controls select { padding: 3px 6px; border: 1px solid var(--rule); border-radius: 0; background: #fff; color: var(--ink); font: inherit; }
+.status { margin: 0 0 0 auto; color: var(--muted); font-size: 13.5px; }
+.status.bad { color: var(--bad); font-weight: 600; }
+.under { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 28px; margin-top: 10px; font-size: 13.5px; }
+.notice { margin: 0; padding: 1px 0 2px 11px; border-left: 3px solid var(--mark-line); }
+.facts { margin: 0; color: var(--muted); }
+
+/* Три списка */
+.lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); min-height: 0; border-top: 1px solid var(--rule); }
+.lists[aria-busy="true"] .hits { opacity: .45; }
+.list { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-left: 1px solid var(--rule); background: #fff; }
+.list:first-child { border-left: 0; }
+.list-lex { --band: var(--lex); --own: var(--lex); }
+.list-sem { --band: var(--sem); --own: var(--sem); }
+.list-rrf { --band: linear-gradient(90deg, var(--lex) 50%, var(--sem) 50%); --own: var(--ink); }
+.list-head { padding: 0 20px 12px; }
+.list-head::before { content: ""; display: block; height: 5px; margin: 0 -20px 12px; background: var(--band); }
+.list-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.list-name h2 { margin: 0; font: 600 22px/1.2 var(--serif); }
+.list-name p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.found { margin: 4px 0 0; font-size: 13.5px; }
+.found:empty { display: none; }
+.found b { font-weight: 600; }
+.hits { margin: 0; padding: 0 0 48px; list-style: none; overflow-y: auto; }
+.hint { max-width: 56ch; margin: 0; padding: 16px 20px; border-top: 1px solid var(--rule); color: var(--muted); }
+.hint code { font: 13.5px var(--mono); white-space: nowrap; }
+.lists.lex-only { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+
+.hit { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 8px; padding: 13px 20px 14px 10px; border-top: 1px solid var(--rule); }
+.hit.same { background: var(--same); }
+.hit.flash { background: var(--same); box-shadow: inset 5px 0 0 var(--mark-line); }
+.place { padding-top: 0; color: var(--muted); font: 600 21px/1.15 var(--serif); font-variant-numeric: lining-nums tabular-nums; text-align: right; }
+.hit-head { display: flex; align-items: baseline; gap: 12px; }
+.title { flex: 1; min-width: 0; margin: 0; font: 600 15px/1.32 var(--sans); overflow-wrap: anywhere; }
+.score { color: var(--own); font: 600 15px/1.32 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meta { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 3px; color: var(--muted); font-size: 13px; }
+.meta code { font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.why { margin: 5px 0 0; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.why i { color: var(--muted); font-style: normal; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.tag {
+  margin: 0; padding: 1px 9px 2px 8px; border: 1px solid var(--rule); border-left: 4px solid var(--tc); border-radius: 0;
+  background: #fff; color: var(--ink); font: 13px/1.45 var(--sans); font-variant-numeric: tabular-nums;
+}
+.tag-lex { --tc: var(--lex); }
+.tag-sem { --tc: var(--sem); }
+button.tag { cursor: pointer; }
+button.tag:hover { border-color: var(--tc); }
+.tag.absent { border-left-style: dotted; color: var(--muted); }
+.text { max-width: 70ch; margin: 8px 0 0; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.short .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: normal; }
+.short .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inset 0 -2px var(--mark-line); }
+.more {
+  margin-top: 4px; padding: 2px 0; border: 0; background: none; color: var(--ink); font: 13.5px var(--sans);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.more[hidden] { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hit { transition: box-shadow .4s; }
+}
+@media (max-width: 1000px) {
+  body { display: block; height: auto; }
+  .top { padding: 12px 16px; }
+  .ask input { font-size: 22px; }
+  .status { margin-left: 0; }
+  .lists, .list { display: block; }
+  .list { border-left: 0; }
+  .hits { overflow: visible; padding-bottom: 16px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1 class="vh">Поиск по коллекции</h1>
+  <form class="ask" id="ask" autocomplete="off">
+    <label class="vh" for="q">Запрос</label>
+    <input id="q" type="text" maxlength="500" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           lang="uz" placeholder="Запрос на узбекском языке, латиницей или кириллицей" autofocus>
+    <button type="submit" id="go">Найти</button>
+  </form>
+  <div class="controls">
+    <fieldset id="variants"><legend>Слова запроса и текста сравнивать как</legend></fieldset>
+    <label>Показать первых <select id="k"></select></label>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+  </div>
+  <div class="under">
+    <p class="notice">Запросы эксперимента сюда не вводить, пока не записаны все 100 (протокол, 5.4). Для проверки программы подходят любые другие запросы.</p>
+    <p class="facts" id="facts"></p>
+  </div>
+</header>
+
+<main class="lists" id="lists">
+  <section class="list list-lex" aria-labelledby="h-lex">
+    <header class="list-head">
+      <div class="list-name"><h2 id="h-lex">Лексический поиск</h2><p>по словам запроса, оценка BM25</p></div>
+      <p class="found" id="found-lex"></p>
+    </header>
+    <ol class="hits" id="hits-lex"></ol>
+  </section>
+  <section class="list list-sem" aria-labelledby="h-sem">
+    <header class="list-head">
+      <div class="list-name"><h2 id="h-sem">Семантический поиск</h2><p>по смыслу, близость векторов</p></div>
+      <p class="found" id="found-sem"></p>
+    </header>
+    <ol class="hits" id="hits-sem"></ol>
+  </section>
+  <section class="list list-rrf" aria-labelledby="h-rrf">
+    <header class="list-head">
+      <div class="list-name"><h2 id="h-rrf">Объединение двух списков</h2><p>по местам в них, RRF</p></div>
+      <p class="found" id="found-rrf"></p>
+    </header>
+    <ol class="hits" id="hits-rrf"></ol>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const num = (x, d) => x.toFixed(d).replace('.', ',').replace('-', '\u2212');
+  const int = n => n.toLocaleString('ru-RU');
+  const form = (n, one, few, many) => {
+    const a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+  };
+  const LISTS = ['lex', 'sem', 'rrf'];
+  const LIST_NAME = { lex: 'лексический', sem: 'семантический' };
+  const LIST_IN = { lex: 'лексическом', sem: 'семантическом' };
+  const LIST_OF = { lex: 'лексического', sem: 'семантического' };
+  const SHORT = { u: 'словоформы', stem: 'основы', lemma: 'леммы', u0: 'как написано' };
+  const TERMS = { u: 'Словоформы запроса', stem: 'Основы запроса', lemma: 'Леммы запроса', u0: 'Слова запроса как написаны' };
+  const ORDER = ['u', 'stem', 'lemma', 'u0'];
+  const SHORT_FROM = 200, SHORT_BEFORE = 90;      // свёрнутый текст начинается незадолго до первого слова запроса
+
+  let info = null, lastQuery = null, turn = 0, pointed = null;
+  let W = { one: 'документ', few: 'документа', many: 'документов', in1: 'документе', inN: 'документах', nom: 'документ', pl: 'документы',
+            inThis: 'этом документе', inNone: 'ни в одном документе' };
+
+  const inDocs = n => `в ${int(n)} ${form(n, W.in1, W.inN, W.inN)}`;
+  const variant = () => (document.querySelector('input[name="variant"]:checked') || {}).value || 'lemma';
+
+  function setStatus(text, bad) {
+    $('status').textContent = text || '';
+    $('status').classList.toggle('bad', !!bad);
+  }
+
+  function hint(list, ...parts) {
+    const li = el('li', 'hint');
+    li.append(...parts);
+    $('hits-' + list).replaceChildren(li);
+  }
+
+  function emptyLists() {
+    hint('lex', `Здесь будут ${W.pl}, в которых есть слова запроса. Оценка BM25, формула (2.10): слово весит больше, если оно редкое в коллекции и частое в ${W.inThis}.`);
+    if (info.model) {
+      hint('sem', `Здесь будут ${W.pl}, близкие к запросу по смыслу: модель превращает запрос и ${W.nom} в векторы. Оценка: близость векторов, от \u22121 до 1.`);
+      hint('rrf', `Здесь будет общий список. За место r в каждом из двух списков ${W.nom} получает 1/(60 + r), и эти числа складываются. Берутся первые ${info.depth} мест каждого списка.`);
+    } else {
+      hint('sem', 'Семантический поиск не подключён. Чтобы подключить, остановите программу (Ctrl+C в её окне) и запустите с параметром ',
+        el('code', null, '--sem e5'), ' или ', el('code', null, '--sem bge'), '.');
+      $('lists').classList.add('lex-only');
+      hint('rrf', 'Общий список появится вместе с семантическим поиском.');
+    }
+    LISTS.forEach(l => { $('found-' + l).textContent = ''; });
+  }
+
+  function setup(data) {
+    info = data;
+    if (info.unit === 'part') {
+      W = { one: 'часть', few: 'части', many: 'частей', in1: 'части', inN: 'частях', nom: 'часть', pl: 'части текстов',
+            inThis: 'этой части', inNone: 'ни в одной части' };
+    }
+    $('facts').textContent = `${int(info.docs)} ${form(info.docs, W.one, W.few, W.many)}, в среднем ${int(info.avg_words)} ${form(info.avg_words, 'слово', 'слова', 'слов')}. `
+      + (info.model ? `Модель: ${info.model}.` : 'Семантическая модель не подключена.')
+      + ` k\u2081 = ${num(info.k1, 2).replace(/0$/, '')}, b = ${num(info.b, 2)}.`;
+    const box = $('variants');
+    const known = new Map(info.variants.map(v => [v.key, v.title]));
+    ORDER.filter(v => known.has(v)).forEach(v => {
+      const label = el('label', 'opt');
+      const input = el('input');
+      input.type = 'radio'; input.name = 'variant'; input.value = v; input.checked = v === 'lemma';
+      const span = el('span', null, SHORT[v]);
+      label.title = known.get(v);
+      label.append(input, span);
+      box.append(label);
+    });
+    info.k_choices.forEach(k => {
+      const o = el('option', null, String(k));
+      o.value = k; o.selected = k === 10;
+      $('k').append(o);
+    });
+    emptyLists();
+  }
+
+  /* Текст из кусков [строка, 1|0]; свёрнутый текст может начинаться не с начала. */
+  function fill(node, segs, from) {
+    node.replaceChildren();
+    let pos = 0;
+    if (from > 0) node.append('\u2026 ');
+    for (const [s, hit] of segs) {
+      const end = pos + s.length;
+      if (end > from) {
+        const piece = pos >= from ? s : s.slice(from - pos);
+        node.append(hit ? el('mark', null, piece) : piece);
+      }
+      pos = end;
+    }
+  }
+
+  function shortStart(segs) {
+    let pos = 0;
+    for (const [s, hit] of segs) {
+      if (hit) break;
+      pos += s.length;
+    }
+    const total = segs.reduce((n, [s]) => n + s.length, 0);
+    if (pos >= total || pos <= SHORT_FROM) return 0;
+    const text = segs.map(([s]) => s).join('');
+    const at = text.indexOf(' ', pos - SHORT_BEFORE);
+    return at > 0 && at < pos ? at + 1 : 0;
+  }
+
+  function tag(list, place, shown, id) {
+    const name = LIST_NAME[list];
+    if (!place) {
+      const t = el('span', `tag tag-${list} absent`, `${name}: нет в первых ${info.depth}`);
+      t.title = `В первые ${info.depth} мест ${LIST_OF[list]} списка не входит.`;
+      return t;
+    }
+    if (place > shown) {
+      const t = el('span', `tag tag-${list}`, `${name}: ${place}`);
+      t.title = `Место в ${LIST_IN[list]} списке: ${place}. Показаны первые ${shown}.`;
+      return t;
+    }
+    const t = el('button', `tag tag-${list}`, `${name}: ${place}`);
+    t.type = 'button';
+    t.title = `Место в ${LIST_IN[list]} списке: ${place}. Нажмите, чтобы перейти к нему там.`;
+    t.addEventListener('click', () => jump(list, id));
+    return t;
+  }
+
+  function row(list, item, data) {
+    const doc = data.docs[item.id];
+    const li = el('li', 'hit short');
+    li.dataset.id = item.id;
+    li.append(el('div', 'place', String(item.place)));
+    const body = el('div', 'hit-body');
+
+    const head = el('div', 'hit-head');
+    const title = el('h3', 'title');
+    title.lang = 'uz';
+    if (doc.title.length) fill(title, doc.title, 0); else title.textContent = 'Без заголовка';
+    const score = el('span', 'score', num(item.score, list === 'lex' ? 2 : list === 'sem' ? 3 : 4));
+    score.title = list === 'lex' ? 'Оценка BM25' : list === 'sem' ? 'Близость векторов запроса и текста' : 'Сумма 1/(60 + место) по двум спискам';
+    head.append(title, score);
+
+    const meta = el('div', 'meta');
+    meta.append(el('code', null, item.id), el('span', null, `${int(doc.words)} ${form(doc.words, 'слово', 'слова', 'слов')}`));
+    if (doc.source) meta.append(el('span', null, `источник: ${doc.source}`));
+    body.append(head, meta);
+
+    if (list === 'lex' && item.parts.length) {
+      const why = el('p', 'why');
+      why.append(el('i', null, 'из чего оценка: '));
+      why.append(item.parts.map(p => `${p.term} ${num(p.value, 2)}`).join(' + '));
+      body.append(why);
+    }
+    if (data.sem) {
+      const tags = el('div', 'tags');
+      if (list !== 'lex') tags.append(tag('lex', doc.lex_place, data.lex.length, item.id));
+      if (list !== 'sem') tags.append(tag('sem', doc.sem_place, data.sem.length, item.id));
+      body.append(tags);
+    }
+
+    const text = el('p', 'text');
+    text.lang = 'uz';
+    const from = shortStart(doc.text);
+    fill(text, doc.text, from);
+    const more = el('button', 'more', 'Весь текст');
+    more.type = 'button';
+    more.hidden = true;
+    more.setAttribute('aria-expanded', 'false');
+    more.addEventListener('click', () => {
+      const open = li.classList.toggle('short') === false;
+      fill(text, doc.text, open ? 0 : from);
+      more.textContent = open ? 'Свернуть' : 'Весь текст';
+      more.setAttribute('aria-expanded', String(open));
+    });
+    li._needsMore = () => from > 0 || text.scrollHeight > text.clientHeight + 1 || title.scrollHeight > title.clientHeight + 1;
+    li._more = more;
+    body.append(text, more);
+    li.append(body);
+    return li;
+  }
+
+  function render(data) {
+    const one = data.terms.length === 1;
+    const found = [`${TERMS[data.variant]}: `];
+    data.terms.forEach((t, i) => found.push(i ? ', ' : '', el('b', null, t.term), ` (${inDocs(t.df)})`));
+    found.push(one ? '.' : `. Хотя бы одно из них есть ${inDocs(data.lex_total)}.`);
+    $('found-lex').replaceChildren(...found);
+    if (data.lex.length) $('hits-lex').replaceChildren(...data.lex.map(x => row('lex', x, data)));
+    else hint('lex', `Слов запроса нет ${W.inNone}. Проверьте написание или выберите другой способ сравнения слов.`);
+
+    if (data.sem) {
+      $('found-sem').replaceChildren(...(data.seen ? ['Модель получила запрос в латинице: ', el('b', null, data.seen), '.'] : []));
+      $('hits-sem').replaceChildren(...data.sem.map(x => row('sem', x, data)));
+      $('found-rrf').textContent = `Разных ${W.many} в двух списках: ${int(data.distinct)}, из них в обоих: ${int(data.both)}.`;
+      $('hits-rrf').replaceChildren(...data.rrf.map(x => row('rrf', x, data)));
+    }
+    document.querySelectorAll('.hit').forEach(li => { li._more.hidden = !li._needsMore(); });
+    document.querySelectorAll('.hits').forEach(ol => { ol.scrollTop = 0; });
+    pointed = null;
+  }
+
+  /* Тот же документ в других списках: подсветка при наведении и переход по метке. */
+  function point(id) {
+    if (id === pointed) return;
+    pointed = id;
+    document.querySelectorAll('.hit').forEach(li => li.classList.toggle('same', !!id && li.dataset.id === id));
+  }
+
+  function jump(list, id) {
+    const target = [...$('hits-' + list).children].find(li => li.dataset.id === id);
+    if (!target) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+    target.classList.add('flash');
+    setTimeout(() => target.classList.remove('flash'), 1800);
+  }
+
+  async function search(query) {
+    const mine = ++turn;
+    $('go').disabled = true;
+    $('go').textContent = 'Ищу\u2026';
+    $('lists').setAttribute('aria-busy', 'true');
+    setStatus('');
+    try {
+      const answer = await fetch('/api/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: query, variant: variant(), k: Number($('k').value) }),
+      });
+      const data = await answer.json();
+      if (mine !== turn) return;
+      if (!answer.ok) { setStatus(data.error || 'Запрос не выполнен.', true); return; }
+      lastQuery = query;
+      render(data);
+      setStatus(`Найдено за ${num(data.seconds, 2)} с`);
+    } catch (e) {
+      if (mine === turn) setStatus('Программа поиска не отвечает. Проверьте, что её окно открыто, и запустите её снова.', true);
+    } finally {
+      if (mine === turn) {
+        $('go').disabled = false;
+        $('go').textContent = 'Найти';
+        $('lists').removeAttribute('aria-busy');
+      }
+    }
+  }
+
+  $('ask').addEventListener('submit', e => {
+    e.preventDefault();
+    const query = $('q').value.trim();
+    if (!query) { setStatus('Напишите запрос.', true); $('q').focus(); return; }
+    if (info) search(query);
+  });
+  const again = () => { if (lastQuery) search($('q').value.trim() || lastQuery); };
+  $('variants').addEventListener('change', again);
+  $('k').addEventListener('change', again);
+  $('lists').addEventListener('mouseover', e => { const li = e.target.closest('.hit'); point(li ? li.dataset.id : null); });
+  $('lists').addEventListener('mouseleave', () => point(null));
+  $('lists').addEventListener('focusin', e => { const li = e.target.closest('.hit'); point(li ? li.dataset.id : null); });
+
+  fetch('/api/info').then(r => r.json()).then(setup)
+    .catch(() => setStatus('Программа поиска не отвечает. Запустите её снова: py screen.py', true));
+})();
+</script>
+</body>
+</html>
