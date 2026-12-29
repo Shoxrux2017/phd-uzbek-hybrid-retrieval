@@ -368,7 +368,7 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
     else hint('lex', `Слов запроса нет ${W.inNone}. Проверьте написание или выберите другой способ сравнения слов.`);
 
     if (data.sem) {
-      $('found-sem').replaceChildren(...(data.seen ? ['Модель получила запрос в латинице: ', el('b', null, data.seen), '.'] : []));
+      $('found-sem').replaceChildren(...(data.seen ? ['Модель получила запрос в таком виде: ', el('b', null, data.seen), '.'] : []));
       $('hits-sem').replaceChildren(...data.sem.map(x => row('sem', x, data)));
       $('found-rrf').textContent = `Разных ${W.many} в двух списках: ${int(data.distinct)}, из них в обоих: ${int(data.both)}.`;
       $('hits-rrf').replaceChildren(...data.rrf.map(x => row('rrf', x, data)));

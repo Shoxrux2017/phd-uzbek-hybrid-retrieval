@@ -32,7 +32,7 @@ import time
 
 import numpy as np
 
-from words import WORD_RE, clean, lower_key
+from words import APOSTROPHES, WORD_RE, clean, lower_key
 
 MAX_TOKENS = 512
 MODELS = {
@@ -48,7 +48,8 @@ TEXT_RULE = ("заголовок + перевод строки + текст; NFC
              "апострофы U+02BB после o, g и U+02BC в остальных местах")
 OLD_TEXT_RULES = ("заголовок + перевод строки + текст; NFC, без невидимых знаков; регистр, апострофы и письменность как в источнике",)
 DOC_SIGNS = ("\u02bb", "\u02bc")   # апострофы в переведённых словах документа: после o, g и в остальных местах
-QUERY_SIGNS = ("'", "'")           # апострофы в переведённых словах запроса: знак с клавиатуры
+QUERY_SIGNS = ("\u2018", "\u2019")  # апострофы во всех словах запроса, и латинских, и переведённых: ‘ после o, g и ’ в остальных
+                                   # местах (решение автора 23.12.2026, протокол, часть 3в; основание — опыт exp_apostrophe.py)
 PART_DOCS = 320            # документов в одном файле векторов
 PROGRESS_FIRST = 15        # первые две минуты ход расчёта печатается не чаще раза в 15 секунд,
 PROGRESS_LATER = 300       # дальше не чаще раза в 5 минут (долгий расчёт идёт много часов)
@@ -110,23 +111,29 @@ def restore_case(source, result):
     return result
 
 
-def to_latin(text, cards, signs):
+def put_signs(word, signs):
+    """Слово, в котором любой знак апострофа заменён: после o, g — первым знаком пары signs, в остальных местах — вторым."""
+    after_og, other = signs
+    return "".join((after_og if i and word[i - 1] in "oOgG" else other) if c in APOSTROPHES else c for i, c in enumerate(word))
+
+
+def to_latin(text, cards, signs, all_words=False):
     """Текст, в котором слова с кириллическими буквами заменены единой записью (латиница); остальное не меняется.
     cards — карточки слов (word_cards.WordCards или cards.Cards: результат один и тот же); signs — пара знаков апострофа
     для переведённых слов: после o, g и в остальных местах. То же правило, что проверено в опыте exp_script.py
-    (функция text_to_latin). Список двойных написаний к тексту для модели не применяется (решение от 23.12.2026)."""
-    after_og, other = signs
+    (функция text_to_latin). Список двойных написаний к тексту для модели не применяется (решение от 23.12.2026).
+    all_words: поставить эти знаки и в словах, записанных латиницей (так обрабатывается запрос); кавычки вокруг слов
+    апострофами не считаются и не меняются (правило words.py)."""
 
     def fix(m):
         w = m.group(0)
         if not has_cyr(w):
-            return w
+            return put_signs(w, signs) if all_words else w
         c = cards.card(lower_key(w))
         u = c.get("u_plain", c["u"])       # запись без списка двойных написаний: текст для модели от правил поиска не зависит
         if not u:
             return w
-        u = restore_case(w, u)
-        return "".join((after_og if i and u[i - 1] in "oOgG" else other) if c == "'" else c for i, c in enumerate(u))
+        return put_signs(restore_case(w, u), signs)
     return WORD_RE.sub(fix, clean(text))
 
 
@@ -136,8 +143,10 @@ def doc_text(doc, cards):
 
 
 def query_text(query, cards):
-    """Текст запроса, который получает модель (без метки модели)."""
-    return to_latin(query, cards, QUERY_SIGNS)
+    """Текст запроса, который получает модель (без метки модели): слова с кириллическими буквами — латиницей; знаки
+    апострофа во всех словах ‘ и ’, каким бы знаком запрос ни был набран. На документы и на лексический поиск
+    это не влияет: документы подаются как написано, а лексический поиск знаки апострофа не различает."""
+    return to_latin(query, cards, QUERY_SIGNS, all_words=True)
 
 
 def text_hash(text):

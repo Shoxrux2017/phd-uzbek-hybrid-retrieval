@@ -2,13 +2,15 @@
 """Проверка текста, который получает семантическая модель: python test_model_text.py
 
 Сама модель не нужна; проверка занимает одну–две минуты (читается файл коллекции).
-Правило записано в semantic.py: слова латиницей подаются как написано; слово с кириллическими буквами заменяется
-единой записью программы нормализации (латиница); запрос обрабатывается так же, как документ.
+Правило записано в semantic.py. Документ: слова латиницей подаются как написано; слово с кириллическими буквами
+заменяется единой записью программы нормализации (латиница). Запрос: перевод тот же, а знаки апострофа во всех словах
+заменяются на ‘ (после o, g) и ’ (в остальных местах), каким бы знаком запрос ни был набран.
 
 1. Примеры: что получает модель для документа и для запроса.
 2. Свойства перевода на примерах: число слов и текст между словами не меняются; повторный перевод ничего не меняет;
    кириллических букв не остаётся; единая запись каждого слова (то, что видит лексический поиск) та же.
-3. Правило то же, что проверено в опыте о письменности (exp_script.text_to_latin).
+3. Правило то же, что проверено в опытах: перевод — в опыте о письменности (exp_script.text_to_latin), знаки в запросе —
+   в опыте с апострофами (exp_apostrophe.to_form, вид ‘ ’).
 4. Пробная выборка: сколько документов меняется.
 5. Коллекция: кириллические части переводятся целиком; сколько латинских частей содержит слова с кириллическими буквами;
    какие буквы чужого алфавита стоят внутри слов (русская х в латинском слове и подобные) и как они переписываются.
@@ -16,7 +18,10 @@
    (сверка по отпечаткам текстов в хранилище векторов опыта).
 7. Правила программы поиска (word_cards.py) текст для модели не меняют: у каждого документа он тот же, что без правил,
    и для каждого документа в хранилище уже лежит вектор именно этого текста (пересчитывать нужно 0 векторов).
-Пункты 4–7 выполняются, если нужные файлы есть на этом компьютере.
+8. Знаки апострофа в запросе: запрос, набранный любым из 12 знаков, модель получает в одном и том же виде; кавычки не
+   меняются; термины лексического поиска не зависят от знака; для запросов опыта с апострофами программа даёт модели
+   тот же текст, что давал опыт в виде ‘ ’ (сверка по отпечаткам в хранилище векторов опыта).
+Пункты 4–8 выполняются, если нужные файлы есть на этом компьютере.
 """
 import collections
 import hashlib
@@ -36,15 +41,15 @@ for _s in (sys.stdout, sys.stderr):
 # (текст; что получает модель, если это документ; что получает модель, если это запрос)
 EXAMPLES = [
     ("Qishloq maktabi yangi binoga ko‘chdi", None, None),
-    ("Oʻzbekiston Respublikasining “Taʼlim toʻgʻrisida”gi Qonuni", None, None),
-    ("o'zbek tili va adabiyoti", None, None),
-    ("Қишлоғимизда мактаб қурилди", "Qishlogʻimizda maktab qurildi", "Qishlog'imizda maktab qurildi"),
-    ("Ўзбекистон Республикаси Конституцияси", "Oʻzbekiston Respublikasi Konstitutsiyasi", "O'zbekiston Respublikasi Konstitutsiyasi"),
-    ("маъмурий жавобгарлик тўғрисида", "maʼmuriy javobgarlik toʻgʻrisida", "ma'muriy javobgarlik to'g'risida"),
+    ("Oʻzbekiston Respublikasining “Taʼlim toʻgʻrisida”gi Qonuni", None, "O‘zbekiston Respublikasining “Ta’lim to‘g‘risida”gi Qonuni"),
+    ("o'zbek tili va adabiyoti", None, "o‘zbek tili va adabiyoti"),
+    ("Қишлоғимизда мактаб қурилди", "Qishlogʻimizda maktab qurildi", "Qishlog‘imizda maktab qurildi"),
+    ("Ўзбекистон Республикаси Конституцияси", "Oʻzbekiston Respublikasi Konstitutsiyasi", "O‘zbekiston Respublikasi Konstitutsiyasi"),
+    ("маъмурий жавобгарлик тўғрисида", "maʼmuriy javobgarlik toʻgʻrisida", "ma’muriy javobgarlik to‘g‘risida"),
     ("ТОШКЕНТ шаҳри, 2020 йил 5 январь", "TOSHKENT shahri, 2020 yil 5 yanvar", "TOSHKENT shahri, 2020 yil 5 yanvar"),
     ("йил январь март ойларида жисмоний ва", "yil yanvar mart oylarida jismoniy va", "yil yanvar mart oylarida jismoniy va"),
     ("aхborot хizmati", "axborot xizmati", "axborot xizmati"),            # кириллическая буква х внутри латинских слов
-    ("Тоғ-кон саноати: “Олмалиқ КМК” АЖ", "Togʻ-kon sanoati: “Olmaliq KMK” AJ", "Tog'-kon sanoati: “Olmaliq KMK” AJ"),
+    ("Тоғ-кон саноати: “Олмалиқ КМК” АЖ", "Togʻ-kon sanoati: “Olmaliq KMK” AJ", "Tog‘-kon sanoati: “Olmaliq KMK” AJ"),
 ]
 
 
@@ -67,7 +72,7 @@ def cyr_letters(text):
     return sum("\u0400" <= c <= "\u04ff" for c in text)
 
 
-def properties(texts, cards, signs):
+def properties(texts, cards, signs, all_words=False):
     """Свойства перевода на списке текстов: словарь счётчиков нарушений."""
     import semantic
     from words import WORD_RE, clean, lower_key
@@ -75,11 +80,11 @@ def properties(texts, cards, signs):
     words = changed = odd = 0
     for t in texts:
         src = clean(t)
-        out = semantic.to_latin(t, cards, signs)
+        out = semantic.to_latin(t, cards, signs, all_words)
         a, b = WORD_RE.findall(src), WORD_RE.findall(out)
         words += len(a)
         changed += sum(x != y for x, y in zip(a, b))
-        one = [len(a) != len(b), WORD_RE.sub("", src) != WORD_RE.sub("", out), semantic.to_latin(out, cards, signs) != out, cyr_letters(out),
+        one = [len(a) != len(b), WORD_RE.sub("", src) != WORD_RE.sub("", out), semantic.to_latin(out, cards, signs, all_words) != out, cyr_letters(out),
                sum(cards.card(lower_key(x))["u"] != cards.card(lower_key(y))["u"] for x, y in zip(a, b)) if len(a) == len(b) else 0]
         for k, v in zip(bad, one):
             bad[k] += v
@@ -127,6 +132,47 @@ def say_rules(where, result):
     return bad
 
 
+def query_signs(cards, exp_dir):
+    """Пункт 8: знаки апострофа в запросе. Возвращает число ошибок."""
+    import exp_apostrophe as apo
+    import lexical
+    import semantic
+    from words import APOSTROPHES, clean, split_words
+    print("8. Знаки апострофа в запросе (модель всегда получает ‘ после o, g и ’ в остальных местах):")
+    bases = ("o'zbek tilida ta'lim to'g'risida", "Bog' va tog' ma'nosi", "маъмурий жавобгарлик тўғрисида")
+    wrong = [q for b in bases for a in APOSTROPHES for q in [b.replace("'", a)] if semantic.query_text(q, cards) != semantic.query_text(b, cards)]
+    left = [q for b in bases for q in [semantic.query_text(b, cards)] if any(c in q for c in APOSTROPHES if c not in "‘’")]
+    got = "; ".join(f"«{b}» → «{semantic.query_text(b, cards)}»" for b in bases)
+    bad = say(not wrong and not left, f"запрос, набранный любым из {len(APOSTROPHES)} знаков, модель получает в одном виде: {got}"
+              if not wrong and not left else f"вид запроса зависит от знака: {wrong[:5]}; остались другие знаки: {left}")
+    quoted = "'Paxtakor' ‘Navoiy’ \"kitob\" 2020-yil"
+    bad += say(semantic.query_text(quoted, cards) == quoted, f"кавычки вокруг слов не меняются: {quoted}")
+    terms = {(v, a): lexical.query_terms(bases[0].replace("'", a), cards, v) for v in lexical.VARIANTS for a in APOSTROPHES}
+    bad += say(all(terms[v, a] == terms[v, "'"] for v, a in terms), "термины лексического поиска от знака не зависят (4 варианта поиска)")
+    path = os.path.join(exp_dir, "queries.tsv")
+    if not os.path.exists(path):
+        print(f"   файлов опыта с апострофами нет ({exp_dir}), сверка с опытом пропущена")
+        return bad
+    with open(path, encoding="utf-8") as f:
+        queries = [line.rstrip("\n").split("\t")[2] for line in f][1:]
+    latin = [q for q in queries if not CYR_RE.search(q)]      # слова с кириллическими буквами опыт с апострофами не переводил
+    same = sum(semantic.query_text(q, cards) == apo.to_form(q, "typo") for q in latin)
+    moved = sum(semantic.query_text(q, cards) != clean(q) for q in latin)
+    bad += say(same == len(latin), f"запросов опыта {len(queries)}, из них без кириллических букв {len(latin)}: текст для модели тот же, что вид ‘ ’ в опыте, "
+               f"у {same}; знаки изменены у {moved}")
+    words = sum(len(split_words(q)) != len(split_words(semantic.query_text(q, cards))) for q in queries)
+    bad += say(words == 0, f"число слов не изменилось ни в одном запросе из {len(queries)}")
+    for key, spec in semantic.MODELS.items():
+        folder = os.path.join(exp_dir, key)
+        if not os.path.exists(os.path.join(folder, "settings.json")):
+            print(f"   {spec['name']}: векторов опыта с апострофами нет, сверка пропущена")
+            continue
+        have = semantic.VectorStore(folder).where
+        ok = sum(apo.key_of(spec["query_prefix"], semantic.query_text(q, cards)) in have for q in latin)
+        bad += say(ok == len(latin), f"{spec['name']}: этот текст запроса был измерен в опыте у {ok} запросов из {len(latin)}")
+    return bad
+
+
 def say(ok, text):
     print(("   верно: " if ok else "   ОШИБКА: ") + text, flush=True)
     return 0 if ok else 1
@@ -134,6 +180,7 @@ def say(ok, text):
 
 def main():
     import semantic
+    import exp_apostrophe as apo
     import exp_script as ex
     from build_index import default_work, read_docs
     from cards import Cards
@@ -154,21 +201,21 @@ def main():
         got_query = semantic.query_text(src, cards)
         if got_doc != (want_doc or src) or got_query != (want_query or src):
             wrong.append(f"{src!r}: документ {got_doc!r}, запрос {got_query!r}")
-    bad += say(not wrong, f"примеров {len(EXAMPLES)}; из них латиницей 3: они не меняются" + ("" if not wrong else "; не совпало: " + "; ".join(wrong)))
+    bad += say(not wrong, f"примеров {len(EXAMPLES)}; из них латиницей 3: как документ они не меняются, в запросе меняются только знаки апострофа" + ("" if not wrong else "; не совпало: " + "; ".join(wrong)))
     title_text = semantic.doc_text({"title": "Янги мактаб", "text": "Қишлоқда мактаб очилди.\nBu yil o‘quvchilar ko'p."}, cards)
     bad += say(title_text == "Yangi maktab\nQishloqda maktab ochildi.\nBu yil o‘quvchilar ko'p.", "заголовок, перевод строки, текст; латинские слова рядом с кириллическими не тронуты")
     print("   пример запроса: «Қишлоғимизда мактаб қурилди» → «" + semantic.query_text("Қишлоғимизда мактаб қурилди", cards) + "»")
 
     print("2. Свойства перевода (на примерах):")
-    for signs, what in ((semantic.DOC_SIGNS, "документ"), (semantic.QUERY_SIGNS, "запрос")):
-        b, words, changed, _ = properties([e[0] for e in EXAMPLES], cards, signs)
-        bad += say(not any(b.values()), f"{what}: слов {words}, переведено {changed}; нарушений нет"
+    for signs, what, all_words in ((semantic.DOC_SIGNS, "документ", False), (semantic.QUERY_SIGNS, "запрос", True)):
+        b, words, changed, _ = properties([e[0] for e in EXAMPLES], cards, signs, all_words)
+        bad += say(not any(b.values()), f"{what}: слов {words}, изменено {changed}; нарушений нет"
                    if not any(b.values()) else f"{what}: нарушения {b}")
 
-    print("3. То же правило, что в опыте о письменности:")
+    print("3. То же правило, что в опытах о письменности и с апострофами:")
     same = all(semantic.to_latin(e[0], cards, semantic.DOC_SIGNS) == ex.text_to_latin(e[0], plain, ex.DOC_SIGNS)
-               and semantic.query_text(e[0], cards) == ex.text_to_latin(e[0], plain, ex.QUERY_SIGNS) for e in EXAMPLES)
-    bad += say(same, "на примерах текст для модели совпал с текстом, который давал опыт")
+               and semantic.query_text(e[0], cards) == apo.to_form(ex.text_to_latin(e[0], plain, ex.QUERY_SIGNS), "typo") for e in EXAMPLES)
+    bad += say(same, "на примерах текст для модели совпал: перевод — как в опыте о письменности, знаки в запросе — как вид ‘ ’ в опыте с апострофами")
 
     print(f"4. Пробная выборка, файл {trial}:")
     trial_docs = []
@@ -249,8 +296,9 @@ def main():
         # латинские части коллекции из уточняющего расчёта (отрывки пробной выборки сюда не входят: это не части коллекции)
         lat = [[i] for i, g in zip(res.get("ids_lat", []), res.get("group_lat", [])) if g == "collection" and i in by_id]
         key = lambda prefix, text: hashlib.sha1((prefix + text).encode("utf-8")).hexdigest()
-        q_same = sum(semantic.query_text(r[2], cards) == r[3] for r in cyr)
-        bad += say(q_same == len(cyr), f"запросов кириллицей {len(cyr)}: перевод программы поиска совпал с запросом опыта у {q_same}")
+        keyboard = ("'", "'")                          # в том опыте в запросах стоял знак с клавиатуры; теперь ‘ и ’
+        q_same = sum(semantic.to_latin(r[2], cards, keyboard) == r[3] and semantic.query_text(r[2], cards) == apo.to_form(r[3], "typo") for r in cyr)
+        bad += say(q_same == len(cyr), f"запросов кириллицей {len(cyr)}: перевод совпал с запросом опыта, отличаются только знаки апострофа, у {q_same}")
         for name, spec in semantic.MODELS.items():
             folder = os.path.join(exp_dir, name)
             if not os.path.exists(os.path.join(folder, "settings.json")):
@@ -258,11 +306,11 @@ def main():
                 continue
             have = semantic.VectorStore(folder).where
             d_ok = sum(key(spec["doc_prefix"], semantic.doc_text(by_id[r[0]], cards)) in have for r in cyr)
-            q_ok = sum(key(spec["query_prefix"], semantic.query_text(r[2], cards)) in have for r in cyr)
+            q_ok = sum(key(spec["query_prefix"], semantic.to_latin(r[2], cards, keyboard)) in have for r in cyr)
             l_ok = [key(spec["doc_prefix"], semantic.doc_text(by_id[r[0]], cards)) in have for r in lat]
             l_moved = [semantic.doc_text(by_id[r[0]], cards) != clean((by_id[r[0]].get("title") or "") + "\n" + (by_id[r[0]].get("text") or "")) for r in lat]
             bad += say(d_ok == len(cyr) and q_ok == len(cyr), f"{spec['name']}: текст для модели тот же, что в опыте, у {d_ok} кириллических отрывков из {len(cyr)} "
-                       f"и у {q_ok} запросов из {len(cyr)}")
+                       f"и у {q_ok} запросов из {len(cyr)} (без учёта знака апострофа)")
             if lat:
                 bad += say(all(a or b for a, b in zip(l_ok, l_moved)), f"{spec['name']}: латинских частей опыта {len(lat)}: текст тот же у {sum(l_ok)}; "
                            f"отличается из-за слов с кириллическими буквами у {sum(b and not a for a, b in zip(l_ok, l_moved))}")
@@ -273,7 +321,7 @@ def main():
         twins = ()
     shown = [(t, semantic.query_text(t, cards), " ".join(cards.term(lower_key_(w), "u") for w in split_words_(t))) for t in twins]
     if shown:
-        bad += say(all(semantic.query_text(t, cards) == semantic.query_text(t, plain) and a.lower() != b for t, a, b in shown),
+        bad += say(all(semantic.query_text(t, cards) == semantic.query_text(t, plain) and lower_key_(a) != b for t, a, b in shown),
                    "пример: " + "; ".join(f"«{t}» → модель получает «{a}», лексический поиск по словоформам «{b}»" for t, a, b in shown))
     else:
         print("   примеров нет: файл test_rules.py не найден")
@@ -283,6 +331,7 @@ def main():
         bad += say_rules("коллекция", rules_and_model_text(by_id.values(), os.path.join(work, "collection", "index"), cards, plain))
     if not trial_docs and not by_id:
         print("   файлов пробной выборки и коллекции нет: проверено только на примере")
+    bad += query_signs(cards, os.path.join(work, "exp", "apostrophe"))
     print("Ошибок:", bad)
     return 1 if bad else 0
 
