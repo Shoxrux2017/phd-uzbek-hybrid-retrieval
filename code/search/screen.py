@@ -16,7 +16,7 @@
 Запросы никуда не отправляются, в файлы и в это окно не записываются и в адрес страницы не попадают.
 Остановить программу: Ctrl+C в этом окне.
 
-Запросы эксперимента на странице не вводить, пока не записаны все 100 (протокол, 5.4).
+Запросы эксперимента на странице не вводить, пока не закончены оценки (протокол, 5.4 и 13.5).
 """
 import argparse
 import hashlib
@@ -51,10 +51,10 @@ class Engine:
     def __init__(self, index, docs_path, sem_key=None, k1=None, b=None, say=print):
         import fusion
         import lexical
-        from cards import Cards
+        from word_cards import WordCards
         self.lexical, self.fusion = lexical, fusion
         self.index, self.docs_path = index, docs_path
-        self.cards = Cards()
+        self.cards = WordCards()
         say("Загружаю лексический индекс…")
         self.ix = lexical.Index(index)
         self.row = {d: i for i, d in enumerate(self.ix.ids)}

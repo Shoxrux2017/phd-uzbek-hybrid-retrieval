@@ -109,9 +109,13 @@ def test_index(index_dir, n=100):
     import lexical
     import search
     import semantic
-    from cards import Cards
+    from word_cards import WordCards
     from words import split_words
-    cards, ix, bad, done = Cards(), lexical.Index(index_dir), 0, 0
+    try:
+        cards, ix, bad, done = WordCards(), lexical.Index(index_dir), 0, 0
+    except RuntimeError as e:                           # индекс построен не с теми правилами
+        print("   ОШИБКА: " + str(e))
+        return 1
     row = {d: i for i, d in enumerate(ix.ids)}
     for key in semantic.MODELS:
         if not os.path.isdir(semantic.store_dir(index_dir, key)):

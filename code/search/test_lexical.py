@@ -20,7 +20,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lexical  # noqa: E402
-from cards import Cards  # noqa: E402
+from word_cards import WordCards  # noqa: E402
 
 EXAMPLE = [{"id": "D1", "title": "", "text": "Qishloq maktabi yangi binoga ko‘chdi"},
            {"id": "D2", "title": "", "text": "Қишлоғимизда мактаб қурилди"},
@@ -147,7 +147,7 @@ def test_collection(cards, index_dir, docs_path, n_queries=200):
 
 
 def main():
-    cards = Cards()
+    cards = WordCards()
     print("1. Пример из текста 2.1 (k1 = 1,2; b = 0,75):")
     bad = test_example(cards)
     from build_index import default_work
@@ -155,7 +155,11 @@ def main():
     if os.path.exists(os.path.join(index_dir, "docs.tsv")) and os.path.exists(docs_path):
         wait = "несколько минут" if os.path.getsize(docs_path) > 50 * 2 ** 20 else "меньше минуты"
         print(f"2. Коллекция {docs_path} ({wait}):", flush=True)
-        bad += test_collection(cards, index_dir, docs_path)
+        try:
+            bad += test_collection(cards, index_dir, docs_path)
+        except RuntimeError as e:                       # индекс построен не с теми правилами
+            print("  ОШИБКА: " + str(e))
+            bad += 1
     else:
         print("2. Индекса или файла документов нет: проверка на коллекции пропущена.")
     print("Ошибок:", bad)

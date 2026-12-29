@@ -112,15 +112,17 @@ def restore_case(source, result):
 
 def to_latin(text, cards, signs):
     """Текст, в котором слова с кириллическими буквами заменены единой записью (латиница); остальное не меняется.
-    cards — карточки слов (cards.Cards); signs — пара знаков апострофа для переведённых слов: после o, g и в остальных
-    местах. То же правило, что проверено в опыте exp_script.py (функция text_to_latin)."""
+    cards — карточки слов (word_cards.WordCards или cards.Cards: результат один и тот же); signs — пара знаков апострофа
+    для переведённых слов: после o, g и в остальных местах. То же правило, что проверено в опыте exp_script.py
+    (функция text_to_latin). Список двойных написаний к тексту для модели не применяется (решение от 23.12.2026)."""
     after_og, other = signs
 
     def fix(m):
         w = m.group(0)
         if not has_cyr(w):
             return w
-        u = cards.card(lower_key(w))["u"]
+        c = cards.card(lower_key(w))
+        u = c.get("u_plain", c["u"])       # запись без списка двойных написаний: текст для модели от правил поиска не зависит
         if not u:
             return w
         u = restore_case(w, u)
@@ -290,7 +292,7 @@ def store_dir(index_dir, key):
 
 def embed_collection(model, docs, index_dir, cards, progress=print, batch_size=8):
     """Считает недостающие векторы документов и дописывает их в хранилище. Возвращает сведения о расчёте.
-    cards — карточки слов (cards.Cards): нужны для перевода кириллических слов в латиницу."""
+    cards — карточки слов (word_cards.WordCards): нужны для перевода кириллических слов в латиницу."""
     want = model.settings()
     store = VectorStore(store_dir(index_dir, model.key), want, old_text_rule_ok=True)
     old_rule = store.settings != want

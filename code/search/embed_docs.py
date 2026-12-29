@@ -46,9 +46,9 @@ def main():
     except ImportError:
         sys.exit("Не установлена библиотека. Команда: py -m pip install sentence-transformers")
     import semantic
-    from cards import Cards
+    from word_cards import WordCards
     try:
-        cards = Cards()
+        cards = WordCards()
     except RuntimeError as e:
         sys.exit(str(e))
     index = args.index or os.path.join(os.path.dirname(os.path.abspath(args.docs)), "index")

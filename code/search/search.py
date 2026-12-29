@@ -111,15 +111,15 @@ def main():
         sys.exit("Не установлена библиотека numpy. Команда: py -m pip install numpy")
     import lexical
     from build_index import default_work
-    from cards import Cards
+    from word_cards import WordCards
     index = args.index or os.path.join(default_work(), "index")
     if not os.path.exists(os.path.join(index, "docs.tsv")):
         sys.exit(f"Нет индекса в папке {index}. Сначала: py build_index.py")
     try:
-        cards = Cards()
+        cards = WordCards()
+        ix = lexical.Index(index)
     except RuntimeError as e:
         sys.exit(str(e))
-    ix = lexical.Index(index)
     k1 = lexical.K1 if args.k1 is None else args.k1
     b = lexical.B if args.b is None else args.b
     variants = (args.variant,) if args.variant else lexical.VARIANTS

@@ -53,7 +53,7 @@ def main():
     from build_index import default_work, read_docs
     import lexical
     import semantic
-    from cards import Cards
+    from word_cards import WordCards
     ap = argparse.ArgumentParser(description="Проверка семантического поиска")
     ap.add_argument("--model", choices=("e5", "bge", "all"), default="all")
     ap.add_argument("--docs", default=os.path.join(default_work(), "docs.jsonl"))
@@ -63,8 +63,11 @@ def main():
     index = args.index or os.path.join(os.path.dirname(os.path.abspath(args.docs)), "index")
     docs = list(read_docs(args.docs))
     by_id = {d["id"]: d for d in docs}
-    ix = lexical.Index(index)
-    cards = Cards()
+    try:
+        ix = lexical.Index(index)
+        cards = WordCards()
+    except RuntimeError as e:                           # индекс построен не с теми правилами
+        sys.exit("ОШИБКА: " + str(e))
     rng = random.Random(20261222)
     titled = [d for d in docs if len(lexical.split_words(d.get("title") or "")) >= 3]
     seen, unique = {}, []

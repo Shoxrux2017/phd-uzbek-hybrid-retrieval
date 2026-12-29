@@ -14,7 +14,9 @@
    какие буквы чужого алфавита стоят внутри слов (русская х в латинском слове и подобные) и как они переписываются.
 6. Тексты опыта: для отрывков и запросов опыта программа поиска даёт модели тот же текст, что давал опыт
    (сверка по отпечаткам текстов в хранилище векторов опыта).
-Пункты 4–6 выполняются, если нужные файлы есть на этом компьютере.
+7. Правила программы поиска (word_cards.py) текст для модели не меняют: у каждого документа он тот же, что без правил,
+   и для каждого документа в хранилище уже лежит вектор именно этого текста (пересчитывать нужно 0 векторов).
+Пункты 4–7 выполняются, если нужные файлы есть на этом компьютере.
 """
 import collections
 import hashlib
@@ -85,6 +87,46 @@ def properties(texts, cards, signs):
     return bad, words, changed, odd
 
 
+def rules_and_model_text(docs, index_dir, cards, plain):
+    """Правила поиска и текст для модели. Возвращает: документов; документов, у которых текст с правилами и без них
+    разный; слов с кириллическими буквами; из них слов, у которых запись для лексического поиска другая;
+    {модель: (векторов в хранилище, документов без готового вектора своего текста)}."""
+    import semantic
+    from words import WORD_RE, clean, lower_key
+    stores = {}
+    for key, spec in semantic.MODELS.items():
+        folder = semantic.store_dir(index_dir, key)
+        if os.path.exists(os.path.join(folder, "settings.json")):
+            stores[key] = (spec, semantic.VectorStore(folder), [0])
+    n = other = cyr_words = differ = 0
+    for d in docs:
+        n += 1
+        t = semantic.doc_text(d, cards)
+        other += t != semantic.doc_text(d, plain)
+        for w in WORD_RE.findall(clean((d.get("title") or "") + "\n" + (d.get("text") or ""))):
+            if CYR_RE.search(w):
+                cyr_words += 1
+                c = cards.card(lower_key(w))
+                differ += c["u"] != c["u_plain"]
+        for spec, store, miss in stores.values():
+            miss[0] += not store.has(d["id"], semantic.text_hash(spec["doc_prefix"] + t))
+    return n, other, cyr_words, differ, {k: (len(s.where), m[0]) for k, (_, s, m) in stores.items()}
+
+
+def say_rules(where, result):
+    """Печатает итог rules_and_model_text и возвращает число ошибок."""
+    import semantic
+    n, other, cyr_words, differ, stores = result
+    bad = say(other == 0, f"{where}: документов {n}; текст для модели с правилами и без правил одинаков у {n - other}")
+    print(f"   слов с кириллическими буквами {cyr_words}; у {differ} из них запись для лексического поиска другая "
+          "(список двойных написаний), модель получает прежнюю")
+    for key, (have, miss) in stores.items():
+        bad += say(miss == 0, f"{semantic.MODELS[key]['name']}: векторов в хранилище {have}; пересчитывать нужно {miss}")
+    if not stores:
+        print("   векторов рядом с этим индексом нет: сверка с хранилищем пропущена")
+    return bad
+
+
 def say(ok, text):
     print(("   верно: " if ok else "   ОШИБКА: ") + text, flush=True)
     return 0 if ok else 1
@@ -95,8 +137,10 @@ def main():
     import exp_script as ex
     from build_index import default_work, read_docs
     from cards import Cards
-    from words import clean
-    cards = Cards()
+    from word_cards import WordCards
+    from words import clean, lower_key as lower_key_, split_words as split_words_
+    cards = WordCards()               # карточки программы поиска: с правилами
+    plain = Cards()                   # без списка двойных написаний: так работал опыт о письменности
     work = os.path.dirname(default_work())                                   # …/search-work
     collection = os.path.join(os.path.dirname(work), "collection", "docs.jsonl")
     trial = os.path.join(default_work(), "docs.jsonl")
@@ -122,15 +166,16 @@ def main():
                    if not any(b.values()) else f"{what}: нарушения {b}")
 
     print("3. То же правило, что в опыте о письменности:")
-    same = all(semantic.to_latin(e[0], cards, semantic.DOC_SIGNS) == ex.text_to_latin(e[0], cards, ex.DOC_SIGNS)
-               and semantic.query_text(e[0], cards) == ex.text_to_latin(e[0], cards, ex.QUERY_SIGNS) for e in EXAMPLES)
+    same = all(semantic.to_latin(e[0], cards, semantic.DOC_SIGNS) == ex.text_to_latin(e[0], plain, ex.DOC_SIGNS)
+               and semantic.query_text(e[0], cards) == ex.text_to_latin(e[0], plain, ex.QUERY_SIGNS) for e in EXAMPLES)
     bad += say(same, "на примерах текст для модели совпал с текстом, который давал опыт")
 
     print(f"4. Пробная выборка, файл {trial}:")
+    trial_docs = []
     if not os.path.exists(trial):
         print("   файла нет, пункт пропущен")
     else:
-        docs = list(read_docs(trial))
+        docs = trial_docs = list(read_docs(trial))
         texts = [(d.get("title") or "") + "\n" + (d.get("text") or "") for d in docs]
         moved = [t for t in texts if semantic.to_latin(t, cards, semantic.DOC_SIGNS) != clean(t)]
         b, words, changed, _ = properties(moved, cards, semantic.DOC_SIGNS)
@@ -171,7 +216,7 @@ def main():
             if kind == "web":
                 web_texts.append(t)
         b, words, changed, odd = properties(web_texts, cards, semantic.DOC_SIGNS)
-        same = all(semantic.to_latin(t, cards, semantic.DOC_SIGNS) == ex.text_to_latin(t, cards, ex.DOC_SIGNS) for t in web_texts)
+        same = all(semantic.to_latin(t, cards, semantic.DOC_SIGNS) == ex.text_to_latin(t, plain, ex.DOC_SIGNS) for t in web_texts)
         # редкие знаки (не узбекские буквы) могут остаться непереведёнными или изменить число слов: допускается до 1 части на 1 000
         bad += say(odd <= max(1, n["web"] // 1000), f"кириллических частей (source = web) {n['web']}; меняется {moved['web']}; слов {words}, переведено {changed}; "
                    + ("кириллических букв не осталось, остальные свойства выполнены" if not odd else
@@ -221,6 +266,23 @@ def main():
             if lat:
                 bad += say(all(a or b for a, b in zip(l_ok, l_moved)), f"{spec['name']}: латинских частей опыта {len(lat)}: текст тот же у {sum(l_ok)}; "
                            f"отличается из-за слов с кириллическими буквами у {sum(b and not a for a, b in zip(l_ok, l_moved))}")
+    print("7. Правила программы поиска и текст для модели (текст и векторы меняться не должны):")
+    try:                                                              # примеры лежат вместе с правилами (test_rules.py)
+        from test_rules import MODEL_TEXT_EXAMPLES as twins
+    except ImportError:
+        twins = ()
+    shown = [(t, semantic.query_text(t, cards), " ".join(cards.term(lower_key_(w), "u") for w in split_words_(t))) for t in twins]
+    if shown:
+        bad += say(all(semantic.query_text(t, cards) == semantic.query_text(t, plain) and a.lower() != b for t, a, b in shown),
+                   "пример: " + "; ".join(f"«{t}» → модель получает «{a}», лексический поиск по словоформам «{b}»" for t, a, b in shown))
+    else:
+        print("   примеров нет: файл test_rules.py не найден")
+    if trial_docs:
+        bad += say_rules("пробная выборка", rules_and_model_text(trial_docs, os.path.join(default_work(), "index"), cards, plain))
+    if by_id:
+        bad += say_rules("коллекция", rules_and_model_text(by_id.values(), os.path.join(work, "collection", "index"), cards, plain))
+    if not trial_docs and not by_id:
+        print("   файлов пробной выборки и коллекции нет: проверено только на примере")
     print("Ошибок:", bad)
     return 1 if bad else 0
 

@@ -15,6 +15,8 @@ N — число документов; |d| — число слов докуме�
     u      — единая запись (поиск по словоформам);
     stem   — основа;
     lemma  — лемма.
+Карточку слова даёт word_cards.WordCards: зафиксированная программа нормализации и правила программы поиска.
+Индекс помнит, с какими правилами он построен (meta.json, поле rules); с индексом, построенным иначе, Index не работает.
 Одно слово даёт один термин, стоп-слова не удаляются, поэтому N, |d| и avgdl у всех вариантов одни и те же.
 Документы с равной оценкой идут в порядке номеров (id), сравнение побайтовое (протокол v0.1, 12.3).
 Документ без единого слова запроса в список не попадает.
@@ -79,9 +81,11 @@ def build(docs, cards, out_dir, progress=None):
         progress(f"разных слов: {len(words0)}; строю карточки")
     with open(os.path.join(out_dir, "cards.tsv"), "w", encoding="utf-8", newline="\n") as f:
         f.write("u0\tcount\tscript\tu\tstem\tlemma\tknown\tpos\talts\n")
-        for w, n in zip(words0, counts):
+        for j, (w, n) in enumerate(zip(words0, counts), 1):
             c = cards.card(w)
             f.write(f"{w}\t{n}\t{c['script']}\t{c['u']}\t{c['stem']}\t{c['lemma']}\t{c['known']}\t{c['pos']}\t{c['alts']}\n")
+            if progress and j % 50000 == 0:              # этот шаг долгий: без строк хода программа выглядит зависшей
+                progress(f"готово карточек: {j} из {len(words0)}")
     with open(os.path.join(out_dir, "docs.tsv"), "w", encoding="utf-8", newline="\n") as f:
         f.write("id\twords\tsource\ttitle\n")
         for i in order:
@@ -105,7 +109,8 @@ def build(docs, cards, out_dir, progress=None):
         sizes[v] = {"terms": len(terms), "postings": int(len(key))}
         if progress:
             progress(f"индекс «{VARIANT_TITLES[v]}»: терминов {len(terms)}")
-    info = {"docs": n_docs, "words": int(sum(lengths)), "avgdl": (sum(lengths) / n_docs) if n_docs else 0.0, "variants": sizes}
+    info = {"docs": n_docs, "words": int(sum(lengths)), "avgdl": (sum(lengths) / n_docs) if n_docs else 0.0, "variants": sizes,
+            "rules": getattr(cards, "stamp", None)}             # контрольные суммы файлов правил (word_cards.STAMP)
     with open(os.path.join(out_dir, "meta.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(info, f, ensure_ascii=False, indent=1)
     return info
@@ -114,8 +119,19 @@ def build(docs, cards, out_dir, progress=None):
 class Index:
     """Четыре индекса одной коллекции, загруженные в память."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, check_rules=True):
+        """check_rules: отказаться от индекса, построенного не с теми правилами, с которыми обрабатывается запрос."""
         self.folder = folder
+        meta_path = os.path.join(folder, "meta.json")
+        self.meta = {}
+        if os.path.exists(meta_path):
+            with open(meta_path, encoding="utf-8") as f:
+                self.meta = json.load(f)
+        if check_rules:
+            from word_cards import index_problem
+            problem = index_problem(self.meta, folder)
+            if problem:
+                raise RuntimeError(problem)
         self.ids, self.sources, self.titles, lengths = [], [], [], []
         with open(os.path.join(folder, "docs.tsv"), encoding="utf-8") as f:
             next(f)
@@ -188,5 +204,10 @@ class Index:
 
 
 def query_terms(query, cards, variant):
-    """Термины запроса в выбранном варианте: то же правило слов и та же нормализация, что у документов."""
+    """Термины запроса в выбранном варианте: то же правило слов и та же нормализация, что у документов.
+    cards — word_cards.WordCards: с карточками без правил (cards.Cards) термины запроса не совпали бы с терминами индекса."""
+    from word_cards import STAMP
+    if getattr(cards, "stamp", None) != STAMP:
+        raise RuntimeError("Слова запроса нужно обрабатывать теми же правилами, что слова документов в индексе: возьмите карточки "
+                           "из word_cards.WordCards (from word_cards import WordCards; cards = WordCards()), а не из cards.Cards.")
     return [cards.term(lower_key(w), variant) for w in split_words(query)]
