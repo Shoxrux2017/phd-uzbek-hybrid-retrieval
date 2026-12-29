@@ -55,6 +55,9 @@ body {
 .opt:first-of-type span { margin-left: 0; }
 .opt input:checked + span { position: relative; border-color: var(--lex); background: var(--lex); color: #fff; }
 .opt input:focus-visible + span { position: relative; outline: 2px solid var(--lex); outline-offset: 2px; }
+.controls fieldset[hidden] { display: none; }
+.alpha { margin-left: 14px; }
+.alpha.off { opacity: .45; }
 .controls select { padding: 3px 6px; border: 1px solid var(--rule); border-radius: 0; background: #fff; color: var(--ink); font: inherit; }
 .status { margin: 0 0 0 auto; color: var(--muted); font-size: 13.5px; }
 .status.bad { color: var(--bad); font-weight: 600; }
@@ -69,7 +72,7 @@ body {
 .list:first-child { border-left: 0; }
 .list-lex { --band: var(--lex); --own: var(--lex); }
 .list-sem { --band: var(--sem); --own: var(--sem); }
-.list-rrf { --band: linear-gradient(90deg, var(--lex) 50%, var(--sem) 50%); --own: var(--ink); }
+.list-hyb { --band: linear-gradient(90deg, var(--lex) 50%, var(--sem) 50%); --own: var(--ink); }
 .list-head { padding: 0 20px 12px; }
 .list-head::before { content: ""; display: block; height: 5px; margin: 0 -20px 12px; background: var(--band); }
 .list-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
@@ -139,6 +142,11 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
   </form>
   <div class="controls">
     <fieldset id="variants"><legend>Слова запроса и текста сравнивать как</legend></fieldset>
+    <fieldset id="how" hidden><legend>Объединять</legend>
+      <label class="opt" title="Взвешенная сумма оценок двух поисков: главное объединение"><input type="radio" name="how" value="wsum" checked><span>по оценкам</span></label>
+      <label class="opt" title="По местам в двух списках (RRF): проверочное объединение"><input type="radio" name="how" value="rrf"><span>по местам</span></label>
+      <label class="alpha" title="Вес α: сколько в общей оценке приходится на лексический поиск; остальное на семантический">α = <select id="alpha" aria-label="Вес α: доля лексического поиска"></select></label>
+    </fieldset>
     <label>Показать первых <select id="k"></select></label>
     <p class="status" id="status" role="status" aria-live="polite"></p>
   </div>
@@ -163,12 +171,12 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
     </header>
     <ol class="hits" id="hits-sem"></ol>
   </section>
-  <section class="list list-rrf" aria-labelledby="h-rrf">
+  <section class="list list-hyb" aria-labelledby="h-hyb">
     <header class="list-head">
-      <div class="list-name"><h2 id="h-rrf">Объединение двух списков</h2><p>по местам в них, RRF</p></div>
-      <p class="found" id="found-rrf"></p>
+      <div class="list-name"><h2 id="h-hyb">Объединение двух списков</h2><p id="how-name"></p></div>
+      <p class="found" id="found-hyb"></p>
     </header>
-    <ol class="hits" id="hits-rrf"></ol>
+    <ol class="hits" id="hits-hyb"></ol>
   </section>
 </main>
 
@@ -188,7 +196,7 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
     const a = n % 10, b = n % 100;
     return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
   };
-  const LISTS = ['lex', 'sem', 'rrf'];
+  const LISTS = ['lex', 'sem', 'hyb'];
   const LIST_NAME = { lex: 'лексический', sem: 'семантический' };
   const LIST_IN = { lex: 'лексическом', sem: 'семантическом' };
   const LIST_OF = { lex: 'лексического', sem: 'семантического' };
@@ -203,6 +211,19 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
 
   const inDocs = n => `в ${int(n)} ${form(n, W.in1, W.inN, W.inN)}`;
   const variant = () => (document.querySelector('input[name="variant"]:checked') || {}).value || 'lemma';
+  const how = () => (document.querySelector('input[name="how"]:checked') || {}).value || 'wsum';
+  const alpha = () => Number($('alpha').value);
+
+  /* Подпись третьего списка и доступность веса: вес нужен только для суммы оценок. */
+  function nameHow(way, a) {
+    $('how-name').textContent = way === 'rrf' ? 'по местам в них, RRF'
+      : `сумма оценок: ${num(a, 2)} лексического, ${num(1 - a, 2)} семантического`;
+  }
+  function lockAlpha() {
+    const off = how() === 'rrf';
+    $('alpha').disabled = off;
+    $('alpha').parentNode.classList.toggle('off', off);
+  }
 
   function setStatus(text, bad) {
     $('status').textContent = text || '';
@@ -219,12 +240,12 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
     hint('lex', `Здесь будут ${W.pl}, в которых есть слова запроса. Оценка BM25, формула (2.10): слово весит больше, если оно редкое в коллекции и частое в ${W.inThis}.`);
     if (info.model) {
       hint('sem', `Здесь будут ${W.pl}, близкие к запросу по смыслу: модель превращает запрос и ${W.nom} в векторы. Оценка: близость векторов, от \u22121 до 1.`);
-      hint('rrf', `Здесь будет общий список. За место r в каждом из двух списков ${W.nom} получает 1/(60 + r), и эти числа складываются. Берутся первые ${info.depth} мест каждого списка.`);
+      hint('hyb', `Здесь будет общий список из первых ${info.depth} мест двух списков. По оценкам: обе оценки переводятся в числа от 0 до 1 и складываются с весом α. По местам: за место r в каждом списке ${W.nom} получает 1/(60 + r), и эти числа складываются.`);
     } else {
       hint('sem', 'Семантический поиск не подключён. Чтобы подключить, остановите программу (Ctrl+C в её окне) и запустите с параметром ',
         el('code', null, '--sem e5'), ' или ', el('code', null, '--sem bge'), '.');
       $('lists').classList.add('lex-only');
-      hint('rrf', 'Общий список появится вместе с семантическим поиском.');
+      hint('hyb', 'Общий список появится вместе с семантическим поиском.');
     }
     LISTS.forEach(l => { $('found-' + l).textContent = ''; });
   }
@@ -254,6 +275,16 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
       o.value = k; o.selected = k === 10;
       $('k').append(o);
     });
+    if (info.model) {
+      $('how').hidden = false;
+      info.alphas.forEach(a => {
+        const o = el('option', null, num(a, 2));
+        o.value = a; o.selected = a === info.alpha;
+        $('alpha').append(o);
+      });
+      nameHow(how(), alpha());
+      lockAlpha();
+    }
     emptyLists();
   }
 
@@ -316,7 +347,8 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
     title.lang = 'uz';
     if (doc.title.length) fill(title, doc.title, 0); else title.textContent = 'Без заголовка';
     const score = el('span', 'score', num(item.score, list === 'lex' ? 2 : list === 'sem' ? 3 : 4));
-    score.title = list === 'lex' ? 'Оценка BM25' : list === 'sem' ? 'Близость векторов запроса и текста' : 'Сумма 1/(60 + место) по двум спискам';
+    score.title = list === 'lex' ? 'Оценка BM25' : list === 'sem' ? 'Близость векторов запроса и текста'
+      : data.how === 'rrf' ? 'Сумма 1/(60 + место) по двум спискам' : 'Взвешенная сумма двух оценок, каждая от 0 до 1';
     head.append(title, score);
 
     const meta = el('div', 'meta');
@@ -328,6 +360,12 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
       const why = el('p', 'why');
       why.append(el('i', null, 'из чего оценка: '));
       why.append(item.parts.map(p => `${p.term} ${num(p.value, 2)}`).join(' + '));
+      body.append(why);
+    }
+    if (list === 'hyb' && data.how === 'wsum') {
+      const why = el('p', 'why');
+      why.append(el('i', null, 'из чего оценка: '),
+        `${num(data.alpha, 2)} × ${num(item.lex, 4)} (лексическая) + ${num(1 - data.alpha, 2)} × ${num(item.sem, 4)} (семантическая)`);
       body.append(why);
     }
     if (data.sem) {
@@ -370,8 +408,9 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
     if (data.sem) {
       $('found-sem').replaceChildren(...(data.seen ? ['Модель получила запрос в таком виде: ', el('b', null, data.seen), '.'] : []));
       $('hits-sem').replaceChildren(...data.sem.map(x => row('sem', x, data)));
-      $('found-rrf').textContent = `Разных ${W.many} в двух списках: ${int(data.distinct)}, из них в обоих: ${int(data.both)}.`;
-      $('hits-rrf').replaceChildren(...data.rrf.map(x => row('rrf', x, data)));
+      $('found-hyb').textContent = `Разных ${W.many} в двух списках: ${int(data.distinct)}, из них в обоих: ${int(data.both)}.`;
+      $('hits-hyb').replaceChildren(...data.hyb.map(x => row('hyb', x, data)));
+      nameHow(data.how, data.alpha);
     }
     document.querySelectorAll('.hit').forEach(li => { li._more.hidden = !li._needsMore(); });
     document.querySelectorAll('.hits').forEach(ol => { ol.scrollTop = 0; });
@@ -404,7 +443,7 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
       const answer = await fetch('/api/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ q: query, variant: variant(), k: Number($('k').value) }),
+        body: JSON.stringify({ q: query, variant: variant(), k: Number($('k').value), how: how(), alpha: info.model ? alpha() : null }),
       });
       const data = await answer.json();
       if (mine !== turn) return;
@@ -431,6 +470,7 @@ mark { padding: 0 1px; background: var(--mark); color: inherit; box-shadow: inse
   });
   const again = () => { if (lastQuery) search($('q').value.trim() || lastQuery); };
   $('variants').addEventListener('change', again);
+  $('how').addEventListener('change', () => { lockAlpha(); if (!lastQuery) nameHow(how(), alpha()); again(); });
   $('k').addEventListener('change', again);
   $('lists').addEventListener('mouseover', e => { const li = e.target.closest('.hit'); point(li ? li.dataset.id : null); });
   $('lists').addEventListener('mouseleave', () => point(null));

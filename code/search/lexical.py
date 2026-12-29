@@ -18,7 +18,7 @@ N — число документов; |d| — число слов докуме�
 Карточку слова даёт word_cards.WordCards: зафиксированная программа нормализации и правила программы поиска.
 Индекс помнит, с какими правилами он построен (meta.json, поле rules); с индексом, построенным иначе, Index не работает.
 Одно слово даёт один термин, стоп-слова не удаляются, поэтому N, |d| и avgdl у всех вариантов одни и те же.
-Документы с равной оценкой идут в порядке номеров (id), сравнение побайтовое (протокол v0.1, 12.3).
+Документы с равной оценкой идут в порядке номеров (id), сравнение побайтовое (протокол v0.2, 12.3).
 Документ без единого слова запроса в список не попадает.
 """
 import collections
@@ -143,6 +143,7 @@ class Index:
                 self.titles.append(t)
         self.len = np.array(lengths, np.float64)
         self.n_docs = len(self.ids)
+        self.row = {d: i for i, d in enumerate(self.ids)}          # id → номер документа в индексе
         self.avgdl = float(self.len.mean()) if self.n_docs else 0.0
         self.lex = {}
         for v in VARIANTS:
@@ -185,7 +186,10 @@ class Index:
 
     def search(self, variant, terms, k=10, k1=K1, b=B):
         """Первые k документов: список (id, оценка). Равные оценки — в порядке id."""
-        s = self.scores(variant, terms, k1, b)
+        return self.best(self.scores(variant, terms, k1, b), k)
+
+    def best(self, s, k):
+        """Первые k документов по готовым оценкам всех документов (scores)."""
         found = np.flatnonzero(s > 0)
         found = found[np.lexsort((found, -s[found]))][:k]       # документы хранятся в порядке id
         return [(self.ids[i], float(s[i])) for i in found]

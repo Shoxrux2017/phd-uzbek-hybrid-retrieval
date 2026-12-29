@@ -366,8 +366,15 @@ class SemanticIndex:
         self.ids = list(ids)
         self.matrix = self.store.matrix(self.ids)
 
+    def scores(self, query_vector):
+        """Близость всех документов к запросу (массив длины N, в порядке id)."""
+        return self.matrix @ np.asarray(query_vector, np.float32)
+
     def search(self, query_vector, k=10):
         """Первые k документов: список (id, близость). Равная близость — в порядке id."""
-        s = self.matrix @ np.asarray(query_vector, np.float32)
+        return self.best(self.scores(query_vector), k)
+
+    def best(self, s, k):
+        """Первые k документов по готовой близости всех документов (scores)."""
         top = np.lexsort((np.arange(len(s)), -s))[:k]
         return [(self.ids[i], float(s[i])) for i in top]

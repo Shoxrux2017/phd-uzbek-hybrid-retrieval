@@ -10,8 +10,8 @@
 3. Тексты: куски, из которых страница собирает текст, вместе дают текст документа без изменений; подчёркнуты
    ровно те слова, термин которых есть в запросе, и их столько, сколько раз термины запроса есть в документе.
 4. Запрос кириллицей и тот же запрос латиницей дают один список (вариант «словоформы»).
-5. С моделью: семантический список и объединение те же, что у search.py; места документа в исходных списках
-   верны; запрос кириллицей модель получает в латинице.
+5. С моделью: семантический список и оба объединения (сумма оценок с разным весом α и по местам) те же, что у
+   search.py; места документа в исходных списках верны; запрос кириллицей модель получает в латинице.
 6. Неверные обращения получают понятный отказ; обращение под чужим именем сайта не принимается.
 7. Экран слушает только адрес 127.0.0.1 и ничего не пишет в окно при запросах.
 Запросы для проверки составляются из заголовков случайных документов; запросы эксперимента не используются.
@@ -59,8 +59,11 @@ class Client:
         finally:
             conn.close()
 
-    def search(self, q, variant="lemma", k=10):
-        body = json.dumps({"q": q, "variant": variant, "k": k}).encode("utf-8")
+    def search(self, q, variant="lemma", k=10, how=None, alpha=None):
+        """how и alpha: способ объединения и вес; None — страница их не указала."""
+        ask = {"q": q, "variant": variant, "k": k}
+        ask.update({name: x for name, x in (("how", how), ("alpha", alpha)) if x is not None})
+        body = json.dumps(ask).encode("utf-8")
         code, _, data = self.call("POST", "/api/search", body, {"Content-Type": "application/json"})
         return code, json.loads(data)
 
@@ -176,25 +179,34 @@ def test_semantic(client, engine, queries):
     print(f"5. Семантический список и объединение ({engine.info()['model']})")
     from search import collect
     import semantic
-    bad_sem = bad_rrf = bad_places = bad_seen = 0
+    bad_sem = bad_places = bad_seen = bad_parts = 0
+    ways = (("wsum", None), ("wsum", 0.1), ("wsum", 0.85), ("rrf", None))
+    bad_hyb = dict.fromkeys(ways, 0)
     for q in queries:
-        code, got = client.search(q, "lemma", 10)
         vector = engine.model.encode_query(q, engine.cards)
-        want = collect(engine.ix, engine.cards, q, ("lemma",), engine.k1, engine.b, engine.sem, vector)
-        if code != 200:
-            bad_sem += 1
-            continue
-        bad_sem += [x["id"] for x in got["sem"]] != [d for d, _ in want["sem"][:10]]
-        fused = want["rrf"]["lemma"]
-        bad_rrf += ([x["id"] for x in got["rrf"]] != [e["id"] for e in fused[:10]]
-                    or any(abs(x["score"] - e["score"]) > 1e-5 for x, e in zip(got["rrf"], fused))
-                    or got["distinct"] != len(fused))
-        place = {e["id"]: e["places"] for e in fused}
-        for d, info in got["docs"].items():
-            bad_places += (info["lex_place"], info["sem_place"]) != (place[d]["lex"], place[d]["sem"])
-        bad_seen += got["seen"] is not None and got["seen"] != semantic.query_text(q, engine.cards)
+        for how, alpha in ways:
+            code, got = client.search(q, "lemma", 10, None if (how, alpha) == ways[0] else how, alpha)
+            want = collect(engine.ix, engine.cards, q, ("lemma",), engine.k1, engine.b, engine.sem, vector, alpha=alpha)
+            if code != 200:
+                bad_sem += 1
+                continue
+            bad_sem += [x["id"] for x in got["sem"]] != [d for d, _ in want["sem"][:10]]
+            fused = want[how]["lemma"]
+            bad_hyb[how, alpha] += ([x["id"] for x in got["hyb"]] != [e["id"] for e in fused[:10]] or got["how"] != how
+                                    or any(abs(x["score"] - e["score"]) > 1e-5 for x, e in zip(got["hyb"], fused))
+                                    or got["distinct"] != len(fused))
+            if how == "wsum":                        # «из чего оценка»: показанные числа дают показанную сумму
+                a = got["alpha"]
+                bad_parts += any(abs(a * x["lex"] + (1 - a) * x["sem"] - x["score"]) > 2e-4 for x in got["hyb"])
+            place = {e["id"]: e["places"] for e in fused}
+            for d, info in got["docs"].items():
+                bad_places += (info["lex_place"], info["sem_place"]) != (place[d]["lex"], place[d]["sem"])
+            bad_seen += got["seen"] is not None and got["seen"] != semantic.query_text(q, engine.cards)
     bad = check(f"семантический список тот же ({len(queries)} запросов)", bad_sem == 0, f"не совпало {bad_sem}")
-    bad += check("объединённый список и оценки те же", bad_rrf == 0, f"не совпало {bad_rrf}")
+    for (how, alpha), n in bad_hyb.items():
+        title = "по местам" if how == "rrf" else f"сумма оценок, α = {alpha}" if alpha is not None else f"сумма оценок, α по умолчанию {engine.fusion.ALPHA}"
+        bad += check(f"объединённый список и оценки те же ({title})", n == 0, f"не совпало {n}")
+    bad += check("две показанные оценки с весами дают показанную сумму", bad_parts == 0, f"не совпало {bad_parts}")
     bad += check("места документов в исходных списках верны", bad_places == 0, f"не совпало {bad_places}")
     _, cyr = client.search("ахборот хизмати", "lemma", 5)
     bad += check("запрос кириллицей модель получает в латинице", bad_seen == 0 and cyr.get("seen") == "axborot xizmati", str(cyr.get("seen")))
@@ -208,6 +220,10 @@ def test_refusals(client):
     bad = check("запрос без слов: отказ с объяснением", code == 400 and "нет слов" in got.get("error", ""), str(code))
     code, got = client.search("maktab", "xyz")
     bad += check("неизвестный способ сравнения слов: отказ", code == 400 and "error" in got, str(code))
+    code, got = client.search("maktab", how="sum")
+    bad += check("неизвестный способ объединения: отказ", code == 400 and "объединения" in got.get("error", ""), str(code))
+    codes = [client.search("maktab", alpha=x)[0] for x in (1.5, -0.1, "много", float("nan"))]
+    bad += check("вес α не от 0 до 1: отказ", codes == [400] * 4, str(codes))
     body = json.dumps({"q": "maktab"}).encode()
     code, _, _ = client.call("POST", "/api/search", body, {"Content-Type": "text/plain"})
     bad += check("обращение не от страницы поиска: отказ", code == 415, str(code))

@@ -9,7 +9,8 @@
 
 Программа один раз загружает индекс (и модель, если задан --sem), пишет адрес страницы и открывает её в браузере.
 На странице: строка запроса, способ сравнения слов и три списка рядом — лексический, семантический и
-объединённый по местам (RRF). У каждого документа видны текст, оценка, вклад слов запроса и его места в исходных
+объединённый: взвешенная сумма оценок с выбранным весом α (доля лексического поиска) или по местам (RRF); правила
+обоих объединений — в fusion.py. У каждого документа видны текст, оценка, вклад слов запроса и его места в исходных
 списках; слова запроса в тексте подчёркнуты. Списки считают те же функции, что в search.py (search.collect).
 
 Страница доступна только с этого компьютера (адрес 127.0.0.1) и сама ничего не загружает из интернета.
@@ -57,7 +58,7 @@ class Engine:
         self.cards = WordCards()
         say("Загружаю лексический индекс…")
         self.ix = lexical.Index(index)
-        self.row = {d: i for i, d in enumerate(self.ix.ids)}
+        self.row = self.ix.row
         self.k1 = lexical.K1 if k1 is None else k1
         self.b = lexical.B if b is None else b
         say("Читаю файл документов (нужен, чтобы показывать тексты)…")
@@ -100,7 +101,8 @@ class Engine:
         return {"docs": self.ix.n_docs, "avg_words": round(self.ix.avgdl), "model": model,
                 "unit": "part" if 2 * parts >= self.ix.n_docs else "doc",            # документы коллекции — части текстов
                 "variants": [{"key": v, "title": self.lexical.VARIANT_TITLES[v]} for v in self.lexical.VARIANTS],
-                "k_choices": list(K_CHOICES), "depth": self.fusion.DEPTH, "k1": self.k1, "b": self.b}
+                "k_choices": list(K_CHOICES), "depth": self.fusion.DEPTH, "k1": self.k1, "b": self.b,
+                "alphas": list(self.fusion.ALPHAS), "alpha": self.fusion.ALPHA}
 
     def _doc(self, doc_id):
         self.file.seek(self.offset[doc_id])
@@ -124,7 +126,8 @@ class Engine:
         add(t[pos:], 0)
         return out
 
-    def search(self, query, variant, k):
+    def search(self, query, variant, k, how="wsum", alpha=None):
+        """how: "wsum" — взвешенная сумма оценок с весом alpha, "rrf" — объединение по местам."""
         from search import collect
         from words import clean, split_words
         if variant not in self.lexical.VARIANTS:
@@ -133,20 +136,28 @@ class Engine:
             k = max(1, min(int(k), self.fusion.DEPTH))
         except (TypeError, ValueError):
             return {"error": "Число документов должно быть целым."}
+        if how not in ("wsum", "rrf"):
+            return {"error": "Неизвестный способ объединения."}
+        try:
+            alpha = self.fusion.ALPHA if alpha is None else float(alpha)
+        except (TypeError, ValueError):
+            alpha = -1
+        if not 0 <= alpha <= 1:
+            return {"error": "Вес α — число от 0 до 1."}
         if not split_words(query):
             return {"error": "В запросе нет слов. Напишите хотя бы одно слово."}
         with self.lock:
             t0 = time.perf_counter()
             vector = self.model.encode_query(query, self.cards) if self.sem is not None else None
-            res = collect(self.ix, self.cards, query, (variant,), self.k1, self.b, self.sem, vector)
+            res = collect(self.ix, self.cards, query, (variant,), self.k1, self.b, self.sem, vector, alpha=alpha)
             terms = res["terms"][variant]
-            lex, sem, rrf = res["lex"][variant], res["sem"], res["rrf"].get(variant)
+            lex, sem, hyb = res["lex"][variant], res["sem"], res[how].get(variant)
             lex_place = {d: i for i, (d, _) in enumerate(lex, 1)}
             sem_place = {d: i for i, (d, _) in enumerate(sem or [], 1)}
             out = {"query": clean(query), "variant": variant, "k": k, "depth": self.fusion.DEPTH,
                    "terms": [{"term": t, "df": self.ix.df(variant, t)} for t in terms],
                    "lex_total": int((self.ix.scores(variant, terms, self.k1, self.b) > 0).sum()),
-                   "lex": [], "sem": None, "rrf": None, "docs": {}, "seen": None}
+                   "lex": [], "sem": None, "hyb": None, "how": how, "alpha": alpha, "docs": {}, "seen": None}
             for place, (d, score) in enumerate(lex[:k], 1):
                 parts = [{"term": t, "value": round(c, 4)}
                          for t, _, _, f, c in self.ix.explain(variant, terms, d, self.k1, self.b) if f]
@@ -156,11 +167,14 @@ class Engine:
                 seen = semantic.query_text(query, self.cards)
                 out["seen"] = seen if seen != clean(query) else None
                 out["sem"] = [{"place": p, "id": d, "score": round(s, 4)} for p, (d, s) in enumerate(sem[:k], 1)]
-                out["rrf"] = [{"place": p, "id": e["id"], "score": round(e["score"], 5)} for p, e in enumerate(rrf[:k], 1)]
-                out["distinct"] = len(rrf)
-                out["both"] = sum(1 for e in rrf if e["places"]["lex"] and e["places"]["sem"])
+                out["hyb"] = [{"place": p, "id": e["id"], "score": round(e["score"], 5)} for p, e in enumerate(hyb[:k], 1)]
+                if how == "wsum":
+                    for item, e in zip(out["hyb"], hyb):
+                        item.update(lex=round(e["lex"], 4), sem=round(e["sem"], 4))
+                out["distinct"] = len(hyb)
+                out["both"] = sum(1 for e in hyb if e["places"]["lex"] and e["places"]["sem"])
             hits = set(terms)
-            for name in ("lex", "sem", "rrf"):
+            for name in ("lex", "sem", "hyb"):
                 for item in out[name] or []:
                     d = item["id"]
                     if d not in out["docs"]:
@@ -254,7 +268,8 @@ def make_handler(engine, page, port):
                 data = json.loads(body.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError
-                result = engine.search(str(data.get("q") or ""), str(data.get("variant") or "lemma"), data.get("k") or 10)
+                result = engine.search(str(data.get("q") or ""), str(data.get("variant") or "lemma"), data.get("k") or 10,
+                                       str(data.get("how") or "wsum"), data.get("alpha"))
             except (ValueError, TypeError):
                 return self._json(400, {"error": "Запрос не прочитан."})
             except Exception as e:                # показать причину на странице; программа продолжает работать
