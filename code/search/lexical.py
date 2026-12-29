@@ -41,8 +41,8 @@ def doc_words(doc):
     return [lower_key(w) for w in split_words((doc.get("title") or "") + "\n" + (doc.get("text") or ""))]
 
 
-def build(docs, cards, out_dir, progress=None):
-    """Строит четыре индекса по документам (dict с полями id, title, text, …) и пишет их в папку out_dir."""
+def build(docs, cards, out_dir, progress=None, variants=VARIANTS):
+    """Строит индексы вариантов variants (обычно все четыре) по документам (dict с полями id, title, text, …) в папке out_dir."""
     os.makedirs(out_dir, exist_ok=True)
     ids, meta, lengths = [], [], []
     vocab, counts = {}, []                       # слово u0 → номер; сколько раз слово встретилось в коллекции
@@ -91,7 +91,7 @@ def build(docs, cards, out_dir, progress=None):
         for i in order:
             f.write(f"{ids[i]}\t{lengths[i]}\t{meta[i][0]}\t{meta[i][1]}\n")
     sizes = {}
-    for v in VARIANTS:
+    for v in variants:
         strings = words0 if v == "u0" else [cards.card(w)[v] for w in words0]
         terms = sorted(set(strings), key=lambda s: s.encode("utf-8"))
         number = {s: k for k, s in enumerate(terms)}
@@ -119,8 +119,9 @@ def build(docs, cards, out_dir, progress=None):
 class Index:
     """Четыре индекса одной коллекции, загруженные в память."""
 
-    def __init__(self, folder, check_rules=True):
-        """check_rules: отказаться от индекса, построенного не с теми правилами, с которыми обрабатывается запрос."""
+    def __init__(self, folder, check_rules=True, stamp=None):
+        """check_rules: отказаться от индекса, построенного не с теми правилами, с которыми обрабатывается запрос.
+        stamp: отметка о правилах, которую индекс должен иметь (по умолчанию word_cards.STAMP; у voice.VoiceIndex своя)."""
         self.folder = folder
         meta_path = os.path.join(folder, "meta.json")
         self.meta = {}
@@ -129,7 +130,7 @@ class Index:
                 self.meta = json.load(f)
         if check_rules:
             from word_cards import index_problem
-            problem = index_problem(self.meta, folder)
+            problem = index_problem(self.meta, folder, stamp)
             if problem:
                 raise RuntimeError(problem)
         self.ids, self.sources, self.titles, lengths = [], [], [], []
@@ -146,7 +147,7 @@ class Index:
         self.row = {d: i for i, d in enumerate(self.ids)}          # id → номер документа в индексе
         self.avgdl = float(self.len.mean()) if self.n_docs else 0.0
         self.lex = {}
-        for v in VARIANTS:
+        for v in self.meta.get("variants") or VARIANTS:
             z = np.load(os.path.join(folder, f"lex_{v}.npz"))
             with open(os.path.join(folder, f"vocab_{v}.txt"), encoding="utf-8") as f:
                 terms = f.read().split("\n")[:-1]
