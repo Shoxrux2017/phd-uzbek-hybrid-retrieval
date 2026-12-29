@@ -9,7 +9,8 @@
 Проверки запускаются по одной, каждая отдельной программой, поэтому модели не лежат в памяти одновременно:
   правило слов (test_words.py); правила программы поиска (test_rules.py); лексический поиск (test_lexical.py);
   текст для модели (test_model_text.py);
-  объединение списков (test_fusion.py); второй индекс, если он построен (test_voice.py);
+  объединение списков (test_fusion.py); второй индекс и списки для оценщиков, если второй индекс
+  построен (test_voice.py, test_make_lists.py);
   семантический поиск каждой моделью (test_semantic.py);
   экран поиска без модели и с каждой моделью (test_screen.py).
 Что проверяет каждая, написано в начале её файла. Проверки программ опытов (test_exp_*.py) сюда не входят.
@@ -61,6 +62,7 @@ def steps(docs, index, models):
     voice = os.path.join(os.path.dirname(os.path.abspath(index)), "index_voice")
     if os.path.exists(os.path.join(voice, "meta.json")):        # второй индекс, для запросов-примеров (voice.py)
         out.append(("Второй индекс, залог снят", "test_voice.py", ["--index", index, "--voice", voice]))
+        out.append(("Списки для оценщиков", "test_make_lists.py", ["--docs", docs, "--index", index]))
     out += [(f"Семантический поиск, {m}", "test_semantic.py", ["--model", m, "--docs", docs, "--index", index]) for m in models]
     out += [("Экран поиска, без модели", "test_screen.py", ["--docs", docs, "--index", index])]
     out += [(f"Экран поиска, {m}", "test_screen.py", ["--docs", docs, "--index", index, "--sem", m]) for m in models]
